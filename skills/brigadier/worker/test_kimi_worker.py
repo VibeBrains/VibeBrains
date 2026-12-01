@@ -384,6 +384,238 @@ class ReceiptTest(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["cwd"], str(self.work))
 
 
+class JsonResponse(io.BytesIO):
+    """Ответ urlopen в тестах: контекстный менеджер с телом JSON, которое читает json.load."""
+
+    def __init__(self, payload):
+        super().__init__(json.dumps(payload).encode())
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
+class RetryPolicyTest(unittest.TestCase):
+    """Повторяется только сам HTTP-запрос: временный сбой — да, постоянный 4xx — нет."""
+
+    KEY = "sk-test-ключ-в-журнал-не-попадает"
+    PROMPT = "секретное содержимое запроса"
+    MODEL = "deepseek-flash"
+    EFFORT = "high"
+
+    def setUp(self):
+        self.messages = [{"role": "user", "content": self.PROMPT}]
+        self.payload = {"choices": [{"message": {"content": "ок"}}], "usage": {"prompt_tokens": 10, "completion_tokens": 2}}
+        # Реального ожидания нет: sleep подменён, разброс паузы выключен — паузы проверяются числами
+        self.sleeps = []
+        for patcher in (
+            mock.patch.object(kimi_worker.time, "sleep", side_effect=self.sleeps.append),
+            mock.patch.object(kimi_worker.random, "uniform", return_value=0.0),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def response(self):
+        return JsonResponse(self.payload)
+
+    def http_error(self, code, retry_after=None):
+        headers = {} if retry_after is None else {"Retry-After": retry_after}
+        return kimi_worker.urllib.error.HTTPError(
+            "https://api.deepseek.com/chat/completions", code, "сбой", headers, io.BytesIO(b'{"error":"\xd1\x82\xd0\xb5\xd0\xbb\xd0\xbe"}')
+        )
+
+    def call(self, profile=None, timeout=None):
+        return kimi_worker.request(self.KEY, self.MODEL, self.messages, self.EFFORT, timeout=timeout, profile=profile)
+
+    def test_timeout_then_success_on_next_attempt(self):
+        with mock.patch.object(
+            kimi_worker.urllib.request, "urlopen", side_effect=[TimeoutError("ответа нет"), self.response()]
+        ) as opener:
+            answer = self.call(profile={})
+        self.assertEqual(answer, self.payload)
+        self.assertEqual(opener.call_count, 2)
+        self.assertEqual(len(self.sleeps), 1)
+
+    def test_http_503_then_success_on_next_attempt(self):
+        with mock.patch.object(
+            kimi_worker.urllib.request, "urlopen", side_effect=[self.http_error(503), self.response()]
+        ) as opener:
+            answer = self.call(profile={})
+        self.assertEqual(answer, self.payload)
+        self.assertEqual(opener.call_count, 2)
+        self.assertEqual(len(self.sleeps), 1)
+
+    def test_permanent_http_codes_are_not_retried(self):
+        for code in (400, 401, 403):
+            with self.subTest(code=code):
+                self.sleeps.clear()
+                with mock.patch.object(
+                    kimi_worker.urllib.request, "urlopen", side_effect=self.http_error(code)
+                ) as opener:
+                    with self.assertRaises(RuntimeError) as caught:
+                        self.call(profile={})
+                self.assertEqual(opener.call_count, 1)
+                self.assertEqual(self.sleeps, [])
+                # Разбор постоянной ошибки прежний: код и тело ответа в сообщении
+                self.assertIn(f"DeepSeek HTTP {code}", str(caught.exception))
+                self.assertIn("тело", str(caught.exception))
+
+    def test_retry_after_is_respected_without_real_waiting(self):
+        with mock.patch.object(
+            kimi_worker.urllib.request, "urlopen", side_effect=[self.http_error(429, "7"), self.response()]
+        ):
+            self.call(profile={"retry": {"baseDelaySec": 1}})
+        self.assertEqual(self.sleeps, [7.0])
+
+    def test_retry_after_is_capped_by_max_delay(self):
+        with mock.patch.object(
+            kimi_worker.urllib.request, "urlopen", side_effect=[self.http_error(429, "120"), self.response()]
+        ):
+            self.call(profile={"retry": {"maxDelaySec": 5}})
+        self.assertEqual(self.sleeps, [5.0])
+
+    def test_exhaustion_returns_last_reason_and_attempt_count(self):
+        with mock.patch.object(
+            kimi_worker.urllib.request, "urlopen", side_effect=TimeoutError("ответа нет")
+        ) as opener:
+            with self.assertRaises(RuntimeError) as caught:
+                self.call(profile={})
+        self.assertEqual(opener.call_count, kimi_worker.DEFAULT_RETRY_ATTEMPTS)
+        text = str(caught.exception)
+        self.assertIn("TimeoutError", text)
+        self.assertIn(f"попыток: {kimi_worker.DEFAULT_RETRY_ATTEMPTS}", text)
+        # Между попытками была пауза, после последней — нет
+        self.assertEqual(len(self.sleeps), kimi_worker.DEFAULT_RETRY_ATTEMPTS - 1)
+
+    def test_profile_attempts_win_and_hard_limit_holds(self):
+        with mock.patch.object(
+            kimi_worker.urllib.request, "urlopen", side_effect=ConnectionResetError("обрыв")
+        ) as opener:
+            with self.assertRaises(RuntimeError) as caught:
+                self.call(profile={"retry": {"attempts": 2}})
+        self.assertEqual(opener.call_count, 2)
+        self.assertIn("попыток: 2", str(caught.exception))
+        self.assertEqual(
+            kimi_worker.retry_settings({"retry": {"attempts": 50}})[0], kimi_worker.RETRY_ATTEMPTS_LIMIT
+        )
+
+    def test_defaults_are_documented_values(self):
+        self.assertEqual(
+            kimi_worker.retry_settings({}),
+            (
+                kimi_worker.DEFAULT_RETRY_ATTEMPTS,
+                kimi_worker.DEFAULT_RETRY_BASE_DELAY_SEC,
+                kimi_worker.DEFAULT_RETRY_MAX_DELAY_SEC,
+            ),
+        )
+
+    def test_retry_log_has_no_key_authorization_or_payload(self):
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(kimi_worker.urllib.request, "urlopen", side_effect=[self.http_error(503), self.response()]),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            self.call(profile={})
+        log = err.getvalue()
+        self.assertIn(f"повтор 2/{kimi_worker.DEFAULT_RETRY_ATTEMPTS}", log)
+        self.assertIn("HTTP 503", log)
+        for secret in (self.KEY, "Authorization", "Bearer", self.PROMPT):
+            self.assertNotIn(secret, log)
+            self.assertNotIn(secret, out.getvalue())
+
+    def test_successful_request_is_one_attempt_without_pauses(self):
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(kimi_worker.urllib.request, "urlopen", return_value=self.response()) as opener,
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            answer = self.call(profile={})
+        # Успешный запрос идёт как раньше: одна попытка, без строк повтора и без пауз
+        self.assertEqual(opener.call_count, 1)
+        self.assertEqual(self.sleeps, [])
+        self.assertEqual(err.getvalue(), "")
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(answer, self.payload)
+        request_object = opener.call_args.args[0]
+        self.assertEqual(request_object.full_url, "https://api.deepseek.com/chat/completions")
+        sent = {name.lower(): value for name, value in request_object.headers.items()}
+        self.assertEqual(sent["authorization"], f"Bearer {self.KEY}")
+        self.assertEqual(sent["content-type"], "application/json")
+        self.assertEqual(opener.call_args.kwargs["timeout"], kimi_worker.RUN_TIMEOUT_SEC)
+        body = json.loads(request_object.data)
+        self.assertEqual(
+            body,
+            {
+                "model": self.MODEL,
+                "messages": self.messages,
+                "tools": kimi_worker.TOOLS,
+                "tool_choice": "auto",
+                "reasoning_effort": self.EFFORT,
+            },
+        )
+
+
+class WriteAbortFinalizeTest(unittest.TestCase):
+    """Обрыв write: сделанные правки — коммитом ветки, файлом .diff и последним частичным ответом."""
+
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp(prefix="kimi-worker-abort-"))
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        self.git("init", "-q")
+        self.git("config", "user.email", "worker@example.invalid")
+        self.git("config", "user.name", "worker test")
+        self.git("config", "commit.gpgsign", "false")
+        (self.repo / "a.txt").write_text("alpha\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        self.worktrees = Path(tempfile.mkdtemp(prefix="kimi-worker-abort-wt-"))
+        self.addCleanup(shutil.rmtree, self.worktrees, True)
+        env = mock.patch.dict(os.environ, {"BRIGADIER_WORKER_WORKTREES": str(self.worktrees)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.worktree, self.branch, self.base_sha = kimi_worker.prepare_worktree(self.repo, "HEAD")
+        self.addCleanup(
+            subprocess.run,
+            ["git", "-C", str(self.repo), "worktree", "remove", "--force", str(self.worktree)],
+            capture_output=True,
+        )
+
+    def git(self, *args, cwd=None):
+        result = subprocess.run(["git", "-C", str(cwd or self.repo), *args], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_aborted_write_keeps_edits_diff_and_partial_answer(self):
+        (self.worktree / "a.txt").write_text("alpha\nbeta\n", encoding="utf-8")
+        (self.worktree / "new.txt").write_text("new\n", encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            kimi_worker.keep_aborted_write(
+                self.worktree, self.branch, self.base_sha, "правка после обрыва", "частичный ответ модели"
+            )
+        # Правки — коммитом ветки от зафиксированной базы, без атрибуции
+        self.assertEqual(self.git("log", "-1", "--format=%s", cwd=self.worktree).strip(), "brigadier: правка после обрыва")
+        self.assertNotEqual(self.git("rev-parse", "HEAD", cwd=self.worktree).strip(), self.base_sha)
+        self.assertIn("+beta", self.git("show", "HEAD", cwd=self.worktree))
+        # Дифф и частичный ответ лежат рядом с worktree, путь назван в stderr
+        patch = Path(str(self.worktree) + ".diff").read_text(encoding="utf-8")
+        self.assertIn("+beta", patch)
+        self.assertIn("new.txt", patch)
+        self.assertEqual(Path(str(self.worktree) + ".partial.txt").read_text(encoding="utf-8"), "частичный ответ модели")
+        self.assertIn(str(self.worktree), err.getvalue())
+        self.assertIn("ветка:", err.getvalue())
+        self.assertIn("дифф:", err.getvalue())
+
+    def test_missing_worktree_is_noop(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            kimi_worker.keep_aborted_write(None, None, None, "задача", "ответ")
+        self.assertEqual(err.getvalue(), "")
+
+
 class EnginePathTest(unittest.TestCase):
     """Движок ищется в PATH, а без него — по абсолютному пути установки."""
 

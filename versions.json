@@ -561,8 +561,8 @@
       "history": []
     },
     "rules/brigadier.mdc": {
-      "version": 22,
-      "sha256": "b4cab23d5a18d046ab8ffde437afa25285e518e7cbac89c85fe2944fed7e9574",
+      "version": 23,
+      "sha256": "39d45c54bff7272b22fa72f90e2d192f0b4fdfa4a6e1983f861747a3c3765dd4",
       "history": [
         "c8387a821824bd71df637f35f4417b8f072b7fa87ab878f4f652a3e54c22094b",
         "170d97fb76c9008fa53afa6cb0a2fdffc5f69fc60bebc9c76d5cfdb385ff9200",
@@ -584,9 +584,10 @@
         "8a5c92c476a284e3ff434baa23adf1b0d1c6ecf297b2ccbe9a83e25c573aff4c",
         "5bc46856cdc0bc2c3ee533dde250f7bb8cdee5d1ce0ebd7969eba08459316b56",
         "28ad0f2c785350770d4c2db9d0e975a3859adb49dabf15764752d6319271a531",
-        "fce33e98ba480f1eb47e5169971ba620662997fed186b8901bac8ff31a401558"
+        "fce33e98ba480f1eb47e5169971ba620662997fed186b8901bac8ff31a401558",
+        "b4cab23d5a18d046ab8ffde437afa25285e518e7cbac89c85fe2944fed7e9574"
       ],
-      "vibeVersion": "1.3.6"
+      "vibeVersion": "1.3.7"
     },
     "rules/clean-rules.mdc": {
       "version": 8,
@@ -845,8 +846,8 @@
       "history": []
     },
     "skills/brigadier/SKILL.md": {
-      "version": 25,
-      "sha256": "f5d5c1ce2af94125bbc470c846fc3880f8782c8f7dd405e12435d7b926ac953b",
+      "version": 26,
+      "sha256": "4df83909954d58cbfca4a33826b0a0be795d7d70bb9080dc5866e3b45e77d560",
       "history": [
         "0b9b4d3c24c8c1a68fe10d60dce64353a00dfcbe4506a37f0d2ecc6898578e9d",
         "341160d2a78b4351f5105c76cd9619db7f37a32c458015b4399870703eeead3a",
@@ -871,9 +872,10 @@
         "0e11e5d27c6ba1201acd02abc073017627e7b8d5b8d0a6f7cd90cb851ec568df",
         "bccb34170b9441f9e0092c78cbcc4f86bd66b8a2200fedb49a2063064ccc4320",
         "3ed85c95cd82622ab70c312cec9599c901ca018de29dd75502913ce9d0cef1c3",
-        "d1f2f737d5b9e9215f1e6305bccfcdefbcd4a46c9a6621578e4d8337a7f7456a"
+        "d1f2f737d5b9e9215f1e6305bccfcdefbcd4a46c9a6621578e4d8337a7f7456a",
+        "f5d5c1ce2af94125bbc470c846fc3880f8782c8f7dd405e12435d7b926ac953b"
       ],
-      "vibeVersion": "1.4.14"
+      "vibeVersion": "1.4.15"
     },
     "skills/brigadier/evals/evals.json": {
       "version": 4,
@@ -899,8 +901,8 @@
       "history": []
     },
     "skills/brigadier/worker/README.md": {
-      "version": 17,
-      "sha256": "47d9f7759d5072cfcaa130cd7503d0f52bacae355ca6f564080931eca3b3e9e8",
+      "version": 18,
+      "sha256": "6c4afaa666be9e0495565faf4c5dbf9adb32896459ec11f690610336f949f559",
       "history": [
         "82f00708c56dbe503230c840e1effdffb01d7c2845f83b106c17bb231f4e0146",
         "a56241a1c84fe7509bcba6c6947dc20a30d98b704b67f21f18ffa18ed379974d",
@@ -917,12 +919,13 @@
         "717b2fda557f76ec18d6deadf56ee1533c96ba776fa64438cc24e3fd240e7744",
         "8612784d543c997b83ae4c6f1f6861cfc5d268fdccd945f50786ce6f81e8327f",
         "d31544ddfa000868ca92383a247cc49278a8008567c07b5e4d7979d54b9195fa",
-        "bf2bf5cd9e5552fd39680d85b1d93b4726201506ba7102b57a03eba7618463e9"
+        "bf2bf5cd9e5552fd39680d85b1d93b4726201506ba7102b57a03eba7618463e9",
+        "47d9f7759d5072cfcaa130cd7503d0f52bacae355ca6f564080931eca3b3e9e8"
       ]
     },
     "skills/brigadier/worker/kimi_worker.py": {
-      "version": 12,
-      "sha256": "893dec499d112c6067a571b4f4cdc02a0c2b049aff54bb500c1c6cf032c338c9",
+      "version": 13,
+      "sha256": "bda2bca43890e5e8814a0f9d75fcb04dd2525ae8aa2fdb31e789bff0cfc8ef2b",
       "history": [
         "32a998f2fe55684847c1871f13ac30646ac2be3edb3052648018105a4bb462f2",
         "c8dfd383920d9b6dba3d6c145a9c440acfbf19096e6e62b1bf06851d06425a1a",
@@ -934,7 +937,8 @@
         "16bb8f4e37c4e9167934827dc884b93daa01187c0c62deb3b122ad5cc246819b",
         "bc8406460da2865f6dbb9efc3d6e1ab953800630288387cf56a2d01a527e7669",
         "af5a2bd5ce864b0970dc0464553e8613a3f4a43ffee0a2599920298c6a8b3561",
-        "ea85d8dd9423d05ff3b9088cbcef455b0497002e19f1adfc7e7657fa9134bda3"
+        "ea85d8dd9423d05ff3b9088cbcef455b0497002e19f1adfc7e7657fa9134bda3",
+        "893dec499d112c6067a571b4f4cdc02a0c2b049aff54bb500c1c6cf032c338c9"
       ]
     },
     "skills/brigadier/worker/providers/deepseek.json": {
@@ -951,19 +955,20 @@
       "history": []
     },
     "skills/brigadier/worker/test_kimi_worker.py": {
-      "version": 6,
-      "sha256": "36d253429c83b713c821b1dba009b8e501076566fd0292255456d189631c7229",
+      "version": 7,
+      "sha256": "17c0b0b38e63d553253995d904c9b397bd0a5cc61d7405d48e8086ffe7580983",
       "history": [
         "6eff71a435cacf5fbd20759334a918af9f72ee1c7011509878712a9e6d8e70dd",
         "aef6dbd81806893f43cf4443dbbd911e4a603b074e251e853e659a6b8ac72825",
         "415039b8279ea0e86a66525f34fc4a34f2c0bc564588d3ea95b96f2aa18923e8",
         "969e7eff751ef2d68724d60b936ca9976f09e288ff48935ca5d263baf861c4c7",
-        "bd52e995c54520451e8154628db7274da9124a59cb3305354e652997c42fccfc"
+        "bd52e995c54520451e8154628db7274da9124a59cb3305354e652997c42fccfc",
+        "36d253429c83b713c821b1dba009b8e501076566fd0292255456d189631c7229"
       ]
     },
     "skills/brigadier/worker/worker.ps1": {
-      "version": 12,
-      "sha256": "3beb9b444146de4af05365073ac1f58919e4c75403e9b71edacf01bc0762bd34",
+      "version": 13,
+      "sha256": "2676812d318662fc82d8fdf024a65a795eabcfbb9731b6afa7cfc148e6e58893",
       "history": [
         "6e4299b5cb636217a15275cd9020525855fa5898dfabf37e4278daadb41f1792",
         "17ae17ccec8e1682f93f98ec8a70751d962adb99e8ae69340d84a37c2f7ea6e8",
@@ -975,12 +980,13 @@
         "6f4345dba6ff94da1560f5c2e33972de3269447d9eca42e08a6c7d332cf75286",
         "f8b2083c5d42a18ce7c608803b3e783a5455fe81878eb016fb28ad9e4603cf22",
         "0029ead1ca4f0990e2e8dd5ed7372cdf8d272eff6366ceab5937a4f2313f2c00",
-        "2909347c4830240acb28a3732547bfa4f9531eab31b717a0a9c73b0f73fa75ad"
+        "2909347c4830240acb28a3732547bfa4f9531eab31b717a0a9c73b0f73fa75ad",
+        "3beb9b444146de4af05365073ac1f58919e4c75403e9b71edacf01bc0762bd34"
       ]
     },
     "skills/brigadier/worker/worker.sh": {
-      "version": 15,
-      "sha256": "ce9f49f78939b961bcd70d83b412679016fde959a10ca49b1f611f14e3565334",
+      "version": 16,
+      "sha256": "7aabb5922e9ce29b1193917e154941bb434c235d48d01b801af6bf0e11a84719",
       "history": [
         "10f0ca3dfb911c8cb75bf3f5c18a1d5580f48aefbac52e9e8da2495db35a1fd5",
         "f08da0eee72ae47551fd1574d07366ede6f532b7e4edf100a310350bdf2f6805",
@@ -995,7 +1001,8 @@
         "3126f4ffdf84bfd81274f0a5ff046f54937fac9277705f227589175a5a6fa9a3",
         "50b3c6be3048daffa8a9e2bf4a6942b65a86d48ba26efa0e91a4f95d1547be5d",
         "246334315dc349956217d8260446d6bdd9342a702b3452ad54d9875f8d1dc8ea",
-        "4236af01af99579a193448b6734ba6b4899d125eaf0ee39aebf3382487322b43"
+        "4236af01af99579a193448b6734ba6b4899d125eaf0ee39aebf3382487322b43",
+        "ce9f49f78939b961bcd70d83b412679016fde959a10ca49b1f611f14e3565334"
       ]
     },
     "skills/codebase-design/DEEPENING.md": {

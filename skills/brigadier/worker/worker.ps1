@@ -42,6 +42,18 @@ $DefaultLogFile = Join-Path $env:LOCALAPPDATA 'brigadier-worker\runs.jsonl'
 $CheckTimeoutSec = 30
 $CheckMaxTokens = 64
 $PricesStaleDays = 30
+# Повторы одного HTTP-запроса check: временный сбой сети и временный HTTP-код повторяются ограниченно.
+# Именованные настройки профиля (retry.attempts, retry.baseDelaySec, retry.maxDelaySec) сильнее умолчаний;
+# умолчания безопасные: не больше трёх повторов и короткие паузы. Обычный успешный запрос не меняется.
+$DefaultRetryAttempts = 4
+$DefaultRetryBaseDelaySec = 2
+$DefaultRetryMaxDelaySec = 30
+# Жёсткий предел повторов: бесконечный цикл запрещён даже с щедрым профилем
+$RetryAttemptsLimit = 10
+# Доля случайного разброса паузы: параллельные запуски не повторяют запрос одновременно
+$RetryJitter = 0.2
+# Временные HTTP-коды: 408, 429 и 5xx из списка; остальные 4xx постоянные и не повторяются
+$RetryableHttpStatus = @(408, 429, 500, 502, 503, 504)
 # Знаков на токен для оценки выхода по тексту потока (usage в потоке отдаёт output_tokens=0); берётся с запасом вниз
 $CharsPerToken = 2.5
 # Вход в токенах без единого вызова записи (Edit/Write/MultiEdit) выше порога — признак чтения по кругу
@@ -371,6 +383,92 @@ function Write-PricesAgeWarning($Prof, [string] $Name) {
     if ($age -gt $PricesStaleDays) { Write-Output "check: $Name — цены проверены $age дней назад — обнови" }
 }
 
+# --- Повторы одного HTTP-запроса check ---
+# Временный HTTP-код: 408, 429 и 5xx из списка; остальные 4xx постоянные и не повторяются
+function Test-TransientHttp([int] $Status) {
+    return ($RetryableHttpStatus -contains $Status)
+}
+
+# Настройки повторов из профиля с безопасными умолчаниями: попытки, базовая пауза и верхний предел паузы
+function Get-RetrySettings($Prof) {
+    $attempts = $DefaultRetryAttempts
+    $base = [double]$DefaultRetryBaseDelaySec
+    $cap = [double]$DefaultRetryMaxDelaySec
+    if ($Prof -and $Prof.retry) {
+        $raw = "$($Prof.retry.attempts)".Trim()
+        $parsed = 0
+        if ($raw -and [int]::TryParse($raw, [ref]$parsed) -and $parsed -ge 1) { $attempts = [int][Math]::Min($parsed, $RetryAttemptsLimit) }
+        $raw = "$($Prof.retry.baseDelaySec)".Trim()
+        $seconds = 0.0
+        if ($raw -and [double]::TryParse($raw, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$seconds) -and $seconds -gt 0) { $base = $seconds }
+        $raw = "$($Prof.retry.maxDelaySec)".Trim()
+        $seconds = 0.0
+        if ($raw -and [double]::TryParse($raw, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$seconds) -and $seconds -gt 0) { $cap = $seconds }
+    }
+    return @{ Attempts = [int][Math]::Min($attempts, $RetryAttemptsLimit); Base = $base; Cap = $cap }
+}
+
+# Пауза перед повтором: Retry-After, иначе exponential backoff с небольшим jitter, не выше предела
+function Get-RetryDelay([int] $Attempt, [double] $Base, [double] $Cap, $Hint) {
+    if ($null -ne $Hint -and "$Hint" -ne '') {
+        $delay = [double]$Hint
+    } else {
+        $factor = 1.0 + (Get-Random -Minimum (-1.0 * $RetryJitter) -Maximum $RetryJitter)
+        $delay = $Base * [Math]::Pow(2, [Math]::Max($Attempt - 1, 0)) * $factor
+    }
+    return [Math]::Max([Math]::Min($delay, $Cap), 0.0)
+}
+
+# Retry-After в секундах: число секунд или HTTP-дата; $null — заголовка нет или он не разобран
+function Get-RetryAfterSeconds($Response) {
+    if (-not $Response) { return $null }
+    $raw = $null
+    try { $raw = @($Response.Headers['Retry-After'])[0] } catch { $raw = $null }
+    if (-not $raw) { return $null }
+    $raw = ([string]$raw).Trim()
+    if (-not $raw) { return $null }
+    $seconds = 0.0
+    if ([double]::TryParse($raw, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$seconds)) {
+        return [Math]::Max($seconds, 0.0)
+    }
+    $moment = [datetime]::MinValue
+    $styles = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
+    if ([datetime]::TryParse($raw, [Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$moment)) {
+        return [Math]::Max(($moment - (Get-Date).ToUniversalTime()).TotalSeconds, 0.0)
+    }
+    return $null
+}
+
+# Класс временного сбоя запроса: только тип сбоя, без тел ответов, без ключа и без промптов.
+# $null — сбой постоянный, повторять нельзя.
+function Get-TransientClass($Exception) {
+    if (-not $Exception) { return $null }
+    $status = 0
+    try { if ($Exception.Response) { $status = [int]$Exception.Response.StatusCode } } catch { $status = 0 }
+    if ($status -gt 0) {
+        if (Test-TransientHttp $status) { return "HTTP $status" }
+        return $null
+    }
+    if ($Exception -is [System.TimeoutException]) { return 'TimeoutError' }
+    if ($Exception.InnerException -is [System.TimeoutException]) { return 'TimeoutError' }
+    if ($Exception -is [System.Threading.Tasks.TaskCanceledException]) { return 'TimeoutError' }
+    if ($Exception -is [System.Net.WebException]) {
+        switch ("$($Exception.Status)") {
+            'Timeout' { return 'TimeoutError' }
+            'ConnectFailure' { return 'ConnectionError' }
+            'NameResolutionFailure' { return 'URLError' }
+            'ConnectionClosed' { return 'URLError' }
+            'ReceiveFailure' { return 'URLError' }
+            'SendFailure' { return 'URLError' }
+        }
+        if ($Exception.InnerException -is [System.Net.Sockets.SocketException]) { return 'URLError' }
+        return $null
+    }
+    if ($Exception.InnerException -is [System.Net.Sockets.SocketException]) { return 'URLError' }
+    if ($Exception -is [System.Net.Http.HttpRequestException]) { return 'URLError' }
+    return $null
+}
+
 # Короткий запрос напрямую к API: проверяет и ключ, и адрес, и модель
 function Invoke-Check([string] $Name) {
     if (-not $Name) { $Name = 'deepseek' }
@@ -391,23 +489,58 @@ function Invoke-Check([string] $Name) {
         $script:ReceiptModel = $model
         $body = @{ model = $model; max_tokens = $CheckMaxTokens; messages = @(@{ role = 'user'; content = 'ответь одним словом: ок' }) } | ConvertTo-Json -Depth 5
         $headers = @{ 'x-api-key' = $key; 'anthropic-version' = '2023-06-01' }
-        try {
-            $null = Invoke-RestMethod -Method Post -Uri "$($prof.baseUrl)/v1/messages" -Headers $headers -ContentType 'application/json' `
-                -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec $CheckTimeoutSec
+        # Ограниченные повторы одного запроса: настройки профиля с безопасными умолчаниями
+        $settings = Get-RetrySettings $prof
+        $attempts = [int]$settings.Attempts
+        $started = Get-Date
+        $attempt = 1
+        $answered = $false
+        $lastReason = ''
+        while ($true) {
+            $hint = $null
+            try {
+                $null = Invoke-RestMethod -Method Post -Uri "$($prof.baseUrl)/v1/messages" -Headers $headers -ContentType 'application/json' `
+                    -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec $CheckTimeoutSec
+                $answered = $true
+                $lastReason = ''
+                break
+            } catch {
+                $ex = $_.Exception
+                $kind = Get-TransientClass $ex
+                if (-not $kind) {
+                    # Постоянная ошибка: причина сразу, повторов нет
+                    $status = 0
+                    try { if ($ex.Response) { $status = [int]$ex.Response.StatusCode } } catch { $status = 0 }
+                    if ($status -gt 0) { $lastReason = "HTTP $status" } else { $lastReason = 'постоянный сбой ' + $ex.GetType().Name }
+                    break
+                }
+                $lastReason = $kind
+                if ($kind -like 'HTTP *') { $hint = Get-RetryAfterSeconds $ex.Response }
+                if ($attempt -ge $attempts) { break }
+                $delay = Get-RetryDelay -Attempt $attempt -Base ([double]$settings.Base) -Cap ([double]$settings.Cap) -Hint $hint
+                $note = if ($null -ne $hint) { ' (Retry-After)' } else { '' }
+                $elapsed = [int]((Get-Date) - $started).TotalSeconds
+                # Журнал повтора: номер попытки, прошедшее время и класс ошибки — без ключа, брифа и ответов
+                [Console]::Error.WriteLine(("повтор {0}/{1}: {2} · прошло {3}с · пауза {4:N1}с{5}" -f ($attempt + 1), $attempts, $kind, $elapsed, $delay, $note))
+                if ($delay -gt 0) { Start-Sleep -Milliseconds ([int][Math]::Round($delay * 1000)) }
+                $attempt += 1
+            }
+        }
+        if ($answered) {
             Write-Output "check: $Name — ключ найден, сервер отвечает (модель $model)"
             Write-PricesAgeWarning $prof $Name
             $script:EventActive = ''
             $script:ReceiptVerdict = 'ok'
             Write-BrigadierEvent @('check-ok')
             exit 0
-        } catch {
-            $status = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
-            [Console]::Error.WriteLine("check: $Name — сервер не ответил успехом (HTTP $status)")
-            $script:EventActive = ''
-            $script:ReceiptReason = "сервер не ответил успехом (HTTP $status)"
-            Write-BrigadierEvent @('check-failed', '--reason', "сервер не ответил успехом (HTTP $status)")
-            exit 1
         }
+        # После исчерпания — последняя причина и число сделанных попыток
+        $failReason = "сервер не ответил успехом ($lastReason); попыток: $attempt"
+        [Console]::Error.WriteLine("check: $Name — $failReason")
+        $script:EventActive = ''
+        $script:ReceiptReason = $failReason
+        Write-BrigadierEvent @('check-failed', '--reason', $failReason)
+        exit 1
     } catch {
         if (-not $script:ReceiptReason) { $script:ReceiptReason = $_.Exception.Message }
         throw

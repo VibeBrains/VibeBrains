@@ -3,11 +3,15 @@
 
 import argparse
 import base64
+import datetime
+import email.utils
 import json
 import os
 from pathlib import Path
+import random
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -17,6 +21,21 @@ import urllib.request
 MAX_TOOL_BYTES = 100_000
 # Разведка по незнакомому репозиторию не укладывается в 40 ходов; настройка — переменная окружения
 MAX_TURNS = int(os.environ.get("BRIGADIER_MAX_TURNS", "120"))
+# Повторы одного HTTP-запроса: временный сбой сети и временный HTTP-код повторяются ограниченно.
+# Именованные настройки профиля (retry.attempts, retry.baseDelaySec, retry.maxDelaySec) сильнее умолчаний;
+# безопасные умолчания — не больше трёх повторов, короткие паузы. Обычный успешный запрос не меняется.
+DEFAULT_RETRY_ATTEMPTS = 4
+DEFAULT_RETRY_BASE_DELAY_SEC = 2.0
+DEFAULT_RETRY_MAX_DELAY_SEC = 30.0
+# Жёсткий предел повторов: бесконечный цикл запрещён даже с щедрым профилем
+RETRY_ATTEMPTS_LIMIT = 10
+# Доля случайного разброса паузы: параллельные запуски не повторяют запрос одновременно
+RETRY_JITTER = 0.2
+# Временные HTTP-коды: 408, 429 и 5xx из списка. Остальные 4xx постоянные и не повторяются
+RETRYABLE_HTTP_STATUS = frozenset({408, 429, 500, 502, 503, 504})
+# Тайм-ауты: длинный запрос хода и короткая проверка check — разные именованные значения
+RUN_TIMEOUT_SEC = 180
+CHECK_TIMEOUT_SEC = 30
 VIBEMEMORY_BIN = "vibememory"
 # Заголовок коммита: первая строка брифа без служебной приставки, не длиннее 72 символов
 TITLE_PREFIX = "Задача (write):"
@@ -153,16 +172,137 @@ def key_from_store():
     raise RuntimeError("ключ DeepSeek не найден: worker.sh set-key deepseek")
 
 
-def request(key, model, messages, effort):
+def retry_settings(profile):
+    """Число попыток, базовая пауза и верхний предел паузы: именованные настройки профиля с умолчаниями."""
+    node = (profile or {}).get("retry") or {}
+    if not isinstance(node, dict):
+        node = {}
+
+    def number(name, default, integer=False):
+        try:
+            value = int(node[name]) if integer else float(node[name])
+        except (KeyError, TypeError, ValueError):
+            return default
+        if integer:
+            return value if value >= 1 else default
+        return value if value > 0 else default
+
+    attempts = min(number("attempts", DEFAULT_RETRY_ATTEMPTS, True), RETRY_ATTEMPTS_LIMIT)
+    base_delay = number("baseDelaySec", DEFAULT_RETRY_BASE_DELAY_SEC)
+    max_delay = number("maxDelaySec", DEFAULT_RETRY_MAX_DELAY_SEC)
+    return attempts, base_delay, max_delay
+
+
+def retry_after_seconds(headers):
+    """Retry-After в секундах: число секунд или HTTP-дата; None — заголовка нет или он не разобран."""
+    try:
+        raw = headers.get("Retry-After") if headers is not None else None
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if not raw:
+        return None
+    raw = str(raw).strip()
+    if raw.isdigit():
+        return float(raw)
+    try:
+        moment = email.utils.parsedate_to_datetime(raw)
+    except (TypeError, ValueError):
+        return None
+    if moment is None:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=datetime.timezone.utc)
+    return max((moment - datetime.datetime.now(datetime.timezone.utc)).total_seconds(), 0.0)
+
+
+def backoff_delay(attempt, base_delay, max_delay):
+    """Exponential backoff с небольшим jitter, не выше верхнего предела."""
+    raw = base_delay * (2 ** max(attempt - 1, 0)) * (1.0 + random.uniform(-RETRY_JITTER, RETRY_JITTER))
+    return max(min(raw, max_delay), 0.0)
+
+
+def transient_class(error):
+    """Класс временного сбоя для журнала повторов; None — ошибка постоянная, повторять нельзя.
+
+    Класс — только тип сбоя (TimeoutError, URLError, ConnectionError, HTTP <код>), без тел ответов
+    и без догадок о причине: DNS отдельной причиной не объявляется.
+    """
+    if isinstance(error, urllib.error.HTTPError):
+        return f"HTTP {error.code}" if error.code in RETRYABLE_HTTP_STATUS else None
+    if isinstance(error, (TimeoutError, socket.timeout)):
+        return "TimeoutError"
+    if isinstance(error, ConnectionError):
+        return type(error).__name__
+    if isinstance(error, urllib.error.URLError):
+        return "URLError"
+    return None
+
+
+def request(key, model, messages, effort, timeout=None, profile=None):
+    """Один HTTP-запрос к API с ограниченными повторами временных сбоев.
+
+    Повторяется только сам HTTP-запрос (не ход и не запуск целиком): постоянные 4xx, кроме 408/429,
+    завершают вызов сразу. Пауза — Retry-After, иначе exponential backoff с небольшим jitter.
+    На каждом повторе в stderr пишется номер попытки, прошедшее время и класс ошибки — без ключа,
+    без промптов и без ответов модели.
+    """
+    profile = load_profile() if profile is None else profile
+    attempts, base_delay, max_delay = retry_settings(profile)
+    timeout = RUN_TIMEOUT_SEC if timeout is None else timeout
     body = {"model": model, "messages": messages, "tools": TOOLS, "tool_choice": "auto", "reasoning_effort": effort}
     data = json.dumps(body).encode()
-    req = urllib.request.Request("https://api.deepseek.com/chat/completions", data=data, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=180) as response:
-            return json.load(response)
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode(errors="replace")[:1000]
-        raise RuntimeError(f"DeepSeek HTTP {error.code}: {detail}") from None
+    started = time.monotonic()
+    last_reason = "запрос не выполнен"
+    attempt = 1
+    while True:
+        kind = "?"
+        hint = None
+        req = urllib.request.Request(
+            "https://api.deepseek.com/chat/completions",
+            data=data,
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            kind = transient_class(error)
+            if kind is None:
+                # Постоянная ошибка: тело ответа остаётся в сообщении, как и раньше
+                detail = error.read().decode(errors="replace")[:1000]
+                raise RuntimeError(f"DeepSeek HTTP {error.code}: {detail}") from None
+            try:
+                error.read()
+            except Exception:
+                pass
+            last_reason = f"DeepSeek {kind}"
+            hint = retry_after_seconds(error.headers)
+        except (TimeoutError, socket.timeout):
+            kind = "TimeoutError"
+            last_reason = f"DeepSeek TimeoutError: ответа нет за {timeout:g} с"
+        except ConnectionError as error:
+            kind = type(error).__name__
+            last_reason = f"DeepSeek {kind}"
+        except urllib.error.URLError as error:
+            kind = "URLError"
+            reason = type(error.reason).__name__ if error.reason is not None else ""
+            last_reason = f"DeepSeek URLError{': ' + reason if reason else ''}"
+        # Сюда попадаем только на временном сбое: повтор или понятная первопричина с числом попыток
+        if attempt >= attempts:
+            break
+        delay = backoff_delay(attempt, base_delay, max_delay) if hint is None else hint
+        delay = min(max(delay, 0.0), max_delay)
+        note = " (Retry-After)" if hint is not None else ""
+        print(
+            f"повтор {attempt + 1}/{attempts}: {kind} · прошло {time.monotonic() - started:.1f}с · "
+            f"пауза {delay:.1f}с{note}",
+            file=sys.stderr,
+            flush=True,
+        )
+        if delay > 0:
+            time.sleep(delay)
+        attempt += 1
+    raise RuntimeError(f"{last_reason}; попыток: {attempts}")
 
 
 def canonical(value):
@@ -330,6 +470,43 @@ def worktree_diff(worktree, base_sha):
     return subprocess.check_output(["git", "-C", str(worktree), "diff", base_sha, "HEAD"], text=True)
 
 
+def finalize_worktree(worktree, branch, base_sha, title):
+    """Правки исполнителя — коммитом в ветку worktree, рядом файл .diff; возвращает путь диффа.
+
+    Общая финализация успеха и обрыва: после обрыва сделанные правки тоже не теряются.
+    """
+    subprocess.run(["git", "-C", str(worktree), "add", "-A"], check=True)
+    staged = subprocess.run(["git", "-C", str(worktree), "diff", "--cached", "--quiet"])
+    if staged.returncode != 0:
+        subprocess.run(["git", "-C", str(worktree), "commit", "-m", f"brigadier: {title}"], check=True)
+    patch_path = Path(str(worktree) + ".diff")
+    patch_path.write_text(worktree_diff(worktree, base_sha))
+    return patch_path
+
+
+def keep_aborted_write(worktree, branch, base_sha, title, last_answer):
+    """Обрыв write: правки — коммитом ветки и файлом .diff, последний частичный ответ — рядом.
+
+    Обрыв бывает разный (ошибка хода, сигнал), а сделанные правки терять нельзя. Исходная причина
+    обрыва остаётся главной: ошибка финализации только дописывается в stderr и не затирает её.
+    """
+    if worktree is None or branch is None or base_sha is None:
+        return
+    try:
+        patch_path = finalize_worktree(worktree, branch, base_sha, title)
+        print(f"worktree: {worktree}\nветка: {branch}\nдифф: {patch_path}", file=sys.stderr)
+    except Exception as error:
+        print(f"worktree: финализация после обрыва не удалась: {error}", file=sys.stderr)
+    if not last_answer:
+        return
+    try:
+        partial_path = Path(str(worktree) + ".partial.txt")
+        partial_path.write_text(last_answer)
+        print(f"последний частичный ответ: {partial_path}", file=sys.stderr)
+    except OSError as error:
+        print(f"последний частичный ответ не сохранён: {error}", file=sys.stderr)
+
+
 def worktrees_root(profile):
     """Каталог worktree: переменная, затем worktreesDir профиля, затем общий каталог владельца."""
     configured = os.environ.get("BRIGADIER_WORKER_WORKTREES") or (profile or {}).get("worktreesDir")
@@ -406,12 +583,18 @@ def run(args):
     event("run-started", "--run-id", run_id, "--mode", args.mode, "--model", args.model, "--effort", args.effort, cwd=source)
     verdict = "успех"
     failure = None
+    # Последний частичный ответ модели: сохраняется, если запуск оборвётся
+    last_answer = ""
+    # След обрыва сохранён ровно один раз: успешный итог, except или finally сигнала
+    artifacts_kept = False
     try:
         for turn in range(1, MAX_TURNS + 1):
             answer = request(key, args.model, messages, args.effort)
             choice = answer["choices"][0]
             message = choice["message"]
             messages.append(message)
+            if message.get("content"):
+                last_answer = str(message["content"])
             usage = answer.get("usage") or {}
             if usage:
                 usage_seen = True
@@ -441,22 +624,33 @@ def run(args):
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
         else:
             raise RuntimeError(f"достигнут предел {MAX_TURNS} ходов")
-        if worktree := (root if args.mode == "write" else None):
-            subprocess.run(["git", "-C", str(worktree), "add", "-A"], check=True)
-            diff = subprocess.run(["git", "-C", str(worktree), "diff", "--cached", "--quiet"])
-            if diff.returncode != 0:
-                subprocess.run(["git", "-C", str(worktree), "commit", "-m", f"brigadier: {brief_title(brief)}"], check=True)
-            patch = worktree_diff(worktree, base_sha)
-            patch_path = Path(str(worktree) + ".diff")
-            patch_path.write_text(patch)
-            print(f"worktree: {worktree}\nветка: {branch}\nдифф: {patch_path}")
+        if args.mode == "write":
+            patch_path = finalize_worktree(root, branch, base_sha, brief_title(brief))
+            artifacts_kept = True
+            print(f"worktree: {root}\nветка: {branch}\nдифф: {patch_path}")
     except Exception as error:
         verdict = "ошибка"
         failure = str(error)
+        # Обрыв write после сделанных правок: worktree финализируется (коммит ветки и .diff),
+        # последний частичный ответ сохраняется. Исходная ошибка остаётся главной:
+        # ошибка финализации только дописывается рядом и не затирает её.
+        if args.mode == "write" and branch is not None and base_sha is not None:
+            artifacts_kept = True
+            keep_aborted_write(root, branch, base_sha, brief_title(brief), last_answer)
+        elif last_answer:
+            print(f"последний частичный ответ:\n{last_answer}", file=sys.stderr)
         print(f"worktree сохранён для разбора: {root}", file=sys.stderr)
         event("run-failed", "--run-id", run_id, "--reason", failure or "запуск без итога", cwd=source)
         raise
     finally:
+        # Снятие сигналом приходит SystemExit мимо except: сделанные правки всё равно финализируются,
+        # а исходная причина обрыва остаётся в квитанции ниже
+        if not artifacts_kept and args.mode == "write" and branch is not None and base_sha is not None:
+            artifacts_kept = True
+            try:
+                keep_aborted_write(root, branch, base_sha, brief_title(brief), last_answer)
+            except BaseException as artifact_error:
+                print(f"worktree: финализация после обрыва не удалась: {artifact_error}", file=sys.stderr)
         # Снятие сигналом приходит SystemExit мимо except: итог и причину задаёт сигнал
         if SIGNAL_STATE["number"]:
             verdict = "ошибка"
@@ -511,7 +705,14 @@ def main():
     if args.command == "check":
         verdict, reason = "failed", None
         try:
-            answer = request(key_from_store(), args.model, [{"role": "user", "content": "Ответь: ok"}], "low")
+            # Короткий именованный тайм-аут проверки: длинный тайм-аут хода run здесь не годится
+            answer = request(
+                key_from_store(),
+                args.model,
+                [{"role": "user", "content": "Ответь: ok"}],
+                "low",
+                timeout=CHECK_TIMEOUT_SEC,
+            )
         except Exception as error:
             reason = str(error)
             event("check-failed", "--reason", reason, cwd=args.dir)

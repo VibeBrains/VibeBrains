@@ -31,6 +31,14 @@ DEFAULT_LOG_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/brigadier-worker/runs.jsonl"
 CHECK_TIMEOUT_SEC=30
 CHECK_MAX_TOKENS=64
 PRICES_STALE_DAYS=30
+# Повторы одного HTTP-запроса check: временный сбой сети и временный HTTP-код повторяются ограниченно.
+# Именованные настройки профиля (retry.attempts, retry.baseDelaySec, retry.maxDelaySec) сильнее умолчаний;
+# умолчания безопасные: не больше трёх повторов и короткие паузы. Обычный успешный запрос не меняется.
+DEFAULT_RETRY_ATTEMPTS=4
+DEFAULT_RETRY_BASE_DELAY_SEC=2
+DEFAULT_RETRY_MAX_DELAY_SEC=30
+# Жёсткий предел повторов: бесконечный цикл запрещён даже с щедрым профилем
+RETRY_ATTEMPTS_LIMIT=10
 # Знаков на токен для оценки выхода по тексту потока (usage в потоке отдаёт output_tokens=0); берётся с запасом вниз
 CHARS_PER_TOKEN=2.5
 # Вход в токенах без единого вызова записи (Edit/Write/MultiEdit) выше порога — признак чтения по кругу
@@ -693,9 +701,114 @@ if age > int(sys.argv[3]):
 ' "$1" "$2" "$PRICES_STALE_DAYS"
 }
 
+# --- Повторы одного HTTP-запроса check ---
+# Настройки повторов из профиля с безопасными умолчаниями; печатает «попытки базовая_пауза предел»
+retry_settings() {
+  local profile="$1" attempts="" base="" cap=""
+  attempts="$(prof_get "$profile" retry.attempts 2>/dev/null || true)"
+  base="$(prof_get "$profile" retry.baseDelaySec 2>/dev/null || true)"
+  cap="$(prof_get "$profile" retry.maxDelaySec 2>/dev/null || true)"
+  python3 -I -c '
+import sys
+
+def number(value, default, integer=False):
+    try:
+        parsed = int(value) if integer else float(value)
+    except (TypeError, ValueError):
+        return default
+    if integer:
+        return parsed if parsed >= 1 else default
+    return parsed if parsed > 0 else default
+
+limit = int(sys.argv[7])
+attempts = min(number(sys.argv[1], int(sys.argv[4]), True), limit)
+base = number(sys.argv[2], float(sys.argv[5]))
+cap = number(sys.argv[3], float(sys.argv[6]))
+print("%d %g %g" % (attempts, base, cap))
+' "$attempts" "$base" "$cap" "$DEFAULT_RETRY_ATTEMPTS" "$DEFAULT_RETRY_BASE_DELAY_SEC" "$DEFAULT_RETRY_MAX_DELAY_SEC" "$RETRY_ATTEMPTS_LIMIT" 2>/dev/null ||
+    printf '%s %s %s\n' "$DEFAULT_RETRY_ATTEMPTS" "$DEFAULT_RETRY_BASE_DELAY_SEC" "$DEFAULT_RETRY_MAX_DELAY_SEC"
+}
+
+# Пауза перед повтором: Retry-After, иначе exponential backoff с небольшим jitter, не выше предела
+retry_delay() {
+  local attempt="$1" base="$2" cap="$3" hint="${4:-}"
+  python3 -I -c '
+import random, sys
+attempt, base, cap, hint = int(sys.argv[1]), float(sys.argv[2]), float(sys.argv[3]), sys.argv[4]
+if hint:
+    delay = float(hint)
+else:
+    delay = base * (2 ** max(attempt - 1, 0)) * (1.0 + random.uniform(-0.2, 0.2))
+print("%.2f" % max(min(delay, cap), 0.0))
+' "$attempt" "$base" "$cap" "$hint" 2>/dev/null || true
+}
+
+# Retry-After из файла заголовков в секундах (число секунд или HTTP-дата); пусто — заголовка нет
+retry_after_sec() {
+  local file="$1" raw=""
+  [ -f "$file" ] || return 0
+  raw="$(sed -n 's/^[Rr][Ee][Tt][Rr][Yy]-[Aa][Ff][Tt][Ee][Rr]:[[:space:]]*//p' "$file" 2>/dev/null | tr -d '\r' | tail -n 1)"
+  [ -n "$raw" ] || return 0
+  case "$raw" in
+    *[!0-9]*) ;;
+    *) printf '%s\n' "$raw"; return 0 ;;
+  esac
+  python3 -I -c '
+import datetime, email.utils, sys
+try:
+    moment = email.utils.parsedate_to_datetime(sys.argv[1])
+except (TypeError, ValueError):
+    sys.exit(0)
+if moment is None:
+    sys.exit(0)
+if moment.tzinfo is None:
+    moment = moment.replace(tzinfo=datetime.timezone.utc)
+print("%.2f" % max((moment - datetime.datetime.now(datetime.timezone.utc)).total_seconds(), 0.0))
+' "$raw" 2>/dev/null || true
+}
+
+# Класс временного сбоя curl: 28 — тайм-аут, 5 и 6 — адрес и имя, 7 и 35/52/55/56 — соединение.
+# Причина не додумывается: DNS отдельным классом не объявляется.
+curl_error_class() {
+  case "$1" in
+    28) printf 'TimeoutError' ;;
+    5 | 6) printf 'URLError' ;;
+    7) printf 'ConnectionRefusedError' ;;
+    35 | 52 | 55 | 56) printf 'ConnectionError' ;;
+    *) return 1 ;;
+  esac
+}
+
+# Временный HTTP-код: 408, 429 и 5xx из списка; остальные 4xx постоянные и не повторяются
+is_transient_http() {
+  case "$1" in
+    408 | 429 | 500 | 502 | 503 | 504) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Один запрос проверки: тело в $3, заголовки в $4; код ответа — CHECK_HTTP_CODE, код curl — CHECK_CURL_RC
+CHECK_HTTP_CODE=""
+CHECK_CURL_RC=0
+check_request_once() {
+  local base="$1" model="$2" body_file="$3" header_file="$4" key="$5" out=""
+  # Заголовок с ключом идёт конфигом через stdin: в списке процессов его нет
+  out="$(
+    printf 'header = "x-api-key: %s"\n' "$key" |
+      curl -sS -K - --max-time "$CHECK_TIMEOUT_SEC" -D "$header_file" -o "$body_file" -w '%{http_code}' \
+        -H 'content-type: application/json' -H 'anthropic-version: 2023-06-01' \
+        -d "{\"model\":\"$model\",\"max_tokens\":$CHECK_MAX_TOKENS,\"messages\":[{\"role\":\"user\",\"content\":\"ответь одним словом: ок\"}]}" \
+        "$base/v1/messages" 2>/dev/null
+  )"
+  CHECK_CURL_RC=$?
+  CHECK_HTTP_CODE="$out"
+  return 0
+}
+
 # Короткий запрос напрямую к API: проверяет и ключ, и адрес, и модель
 cmd_check() {
-  local provider="${1:-deepseek}" profile base model key code body_file
+  local provider="${1:-deepseek}" profile base model key code body_file header_file
+  local retry_attempts retry_base retry_cap attempt=1 kind hint delay elapsed note started_at
   BRIGADIER_PHASE=check
   need_python
   receipt_begin check "$(canonical_dir .)" ""
@@ -714,17 +827,53 @@ cmd_check() {
     return 1
   fi
   body_file="$(mktemp)"
-  # Заголовок с ключом идёт конфигом через stdin: в списке процессов его нет
-  code="$(
-    printf 'header = "x-api-key: %s"\n' "$key" |
-      curl -sS -K - --max-time "$CHECK_TIMEOUT_SEC" -o "$body_file" -w '%{http_code}' \
-        -H 'content-type: application/json' -H 'anthropic-version: 2023-06-01' \
-        -d "{\"model\":\"$model\",\"max_tokens\":$CHECK_MAX_TOKENS,\"messages\":[{\"role\":\"user\",\"content\":\"ответь одним словом: ок\"}]}" \
-        "$base/v1/messages" 2>/dev/null
-  )"
-  if [ "$code" = "200" ]; then
+  header_file="$(mktemp)"
+  # Повторы одного HTTP-запроса: настройки профиля (retry.attempts, retry.baseDelaySec, retry.maxDelaySec)
+  # с безопасными умолчаниями. Успешный запрос идёт как раньше — без паузы и без лишних расходов.
+  read -r retry_attempts retry_base retry_cap <<<"$(retry_settings "$profile")"
+  started_at="$(date +%s)"
+  attempt=1
+  last_reason=""
+  while : ; do
+    hint=""
+    check_request_once "$base" "$model" "$body_file" "$header_file" "$key"
+    code="${CHECK_HTTP_CODE:-}"
+    if [ "$CHECK_CURL_RC" -eq 0 ] && [ "$code" = "200" ]; then
+      last_reason=""
+      break
+    fi
+    if [ "$CHECK_CURL_RC" -ne 0 ]; then
+      # Сбой сети: повторяются только временные классы, остальные сразу дают причину
+      kind="$(curl_error_class "$CHECK_CURL_RC" || true)"
+      if [ -z "$kind" ]; then
+        last_reason="curl код $CHECK_CURL_RC"
+        break
+      fi
+      last_reason="сбой сети ($kind)"
+    else
+      # Временный HTTP-код повторяется, остальные 4xx постоянные
+      if ! is_transient_http "${code:-000}"; then
+        last_reason="HTTP ${code:-000}"
+        break
+      fi
+      kind="HTTP ${code:-000}"
+      last_reason="HTTP ${code:-000}"
+      hint="$(retry_after_sec "$header_file")"
+    fi
+    if [ "$attempt" -ge "$retry_attempts" ]; then break; fi
+    delay="$(retry_delay "$attempt" "$retry_base" "$retry_cap" "$hint")"
+    [ -n "$delay" ] || delay="0"
+    note=""
+    [ -n "$hint" ] && note=" (Retry-After)"
+    elapsed=$(( $(date +%s) - started_at ))
+    # Журнал повтора: номер попытки, прошедшее время и класс ошибки — без ключа, брифа и ответов
+    printf 'повтор %d/%d: %s · прошло %dс · пауза %sс%s\n' "$((attempt + 1))" "$retry_attempts" "$kind" "$elapsed" "$delay" "$note" >&2
+    sleep "$delay" 2>/dev/null || true
+    attempt=$((attempt + 1))
+  done
+  if [ -z "$last_reason" ] && [ "$code" = "200" ]; then
     echo "check: $provider — ключ найден, сервер отвечает (модель $model)"
-    rm -f "$body_file"
+    rm -f "$body_file" "$header_file"
     prices_age_warning "$profile" "$provider"
     BRIGADIER_PHASE=""
     receipt_ok
@@ -742,11 +891,18 @@ try:
 except Exception:
     print("ответ не JSON")
 ' "$body_file" 2>/dev/null)"
-  rm -f "$body_file"
-  echo "check: $provider — сервер ответил HTTP ${code:-000} ($reason)" >&2
+  rm -f "$body_file" "$header_file"
+  # Последняя причина и число сделанных попыток: повторов больше не будет
+  local fail
+  case "$last_reason" in
+    HTTP*) fail="сервер ответил ${last_reason} ($reason)" ;;
+    *) fail="сервер не ответил: ${last_reason:-ответа нет}" ;;
+  esac
+  fail="$fail; попыток: $attempt"
+  echo "check: $provider — $fail" >&2
   BRIGADIER_PHASE=""
-  receipt_note "сервер ответил HTTP ${code:-000} ($reason)"
-  brigadier_event check-failed --reason "сервер ответил HTTP ${code:-000} ($reason)"
+  receipt_note "$fail"
+  brigadier_event check-failed --reason "$fail"
   return 1
 }
 
