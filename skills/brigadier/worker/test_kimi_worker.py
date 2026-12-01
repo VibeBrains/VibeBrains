@@ -427,6 +427,10 @@ class RetryPolicyTest(unittest.TestCase):
             "https://api.deepseek.com/chat/completions", code, "сбой", headers, io.BytesIO(b'{"error":"\xd1\x82\xd0\xb5\xd0\xbb\xd0\xbe"}')
         )
 
+    def timeout_urlerror(self):
+        """Точная форма сбоя из инцидента: URLError поверх TimeoutError с Errno 60."""
+        return kimi_worker.urllib.error.URLError(TimeoutError(60, "Operation timed out"))
+
     def call(self, profile=None, timeout=None):
         return kimi_worker.request(self.KEY, self.MODEL, self.messages, self.EFFORT, timeout=timeout, profile=profile)
 
@@ -438,6 +442,27 @@ class RetryPolicyTest(unittest.TestCase):
         self.assertEqual(answer, self.payload)
         self.assertEqual(opener.call_count, 2)
         self.assertEqual(len(self.sleeps), 1)
+
+    def test_url_error_wrapping_timeout_then_success_on_next_attempt(self):
+        """Регрессия инцидента: Errno 60 приходит обёрнутым в URLError и всё равно повторяется."""
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(
+                kimi_worker.urllib.request, "urlopen", side_effect=[self.timeout_urlerror(), self.response()]
+            ) as opener,
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            answer = self.call(profile={})
+        self.assertEqual(answer, self.payload)
+        self.assertEqual(opener.call_count, 2)
+        # Пауза ровно одна: перед второй попыткой и без паузы после успеха
+        self.assertEqual(len(self.sleeps), 1)
+        log = err.getvalue()
+        self.assertIn(f"повтор 2/{kimi_worker.DEFAULT_RETRY_ATTEMPTS}", log)
+        for secret in (self.KEY, "Authorization", "Bearer", self.PROMPT):
+            self.assertNotIn(secret, log)
+            self.assertNotIn(secret, out.getvalue())
 
     def test_http_503_then_success_on_next_attempt(self):
         with mock.patch.object(
@@ -489,6 +514,20 @@ class RetryPolicyTest(unittest.TestCase):
         self.assertIn(f"попыток: {kimi_worker.DEFAULT_RETRY_ATTEMPTS}", text)
         # Между попытками была пауза, после последней — нет
         self.assertEqual(len(self.sleeps), kimi_worker.DEFAULT_RETRY_ATTEMPTS - 1)
+
+    def test_url_error_timeout_exhaustion_reports_attempts(self):
+        """Тот же Errno 60, но каждый раз: попытки исчерпываются, пауз на одну меньше."""
+        with mock.patch.object(
+            kimi_worker.urllib.request, "urlopen", side_effect=self.timeout_urlerror
+        ) as opener:
+            with self.assertRaises(RuntimeError) as caught:
+                self.call(profile={})
+        self.assertEqual(opener.call_count, kimi_worker.DEFAULT_RETRY_ATTEMPTS)
+        self.assertEqual(len(self.sleeps), kimi_worker.DEFAULT_RETRY_ATTEMPTS - 1)
+        text = str(caught.exception)
+        # Первопричина названа, число попыток — в финальном сообщении
+        self.assertIn("TimeoutError", text)
+        self.assertIn(f"попыток: {kimi_worker.DEFAULT_RETRY_ATTEMPTS}", text)
 
     def test_profile_attempts_win_and_hard_limit_holds(self):
         with mock.patch.object(
