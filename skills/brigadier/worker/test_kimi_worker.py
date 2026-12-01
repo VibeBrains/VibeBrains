@@ -427,7 +427,7 @@ class RetryPolicyTest(unittest.TestCase):
             "https://api.deepseek.com/chat/completions", code, "сбой", headers, io.BytesIO(b'{"error":"\xd1\x82\xd0\xb5\xd0\xbb\xd0\xbe"}')
         )
 
-    def timeout_urlerror(self):
+    def timeout_urlerror(self, *args, **kwargs):
         """Точная форма сбоя из инцидента: URLError поверх TimeoutError с Errno 60."""
         return kimi_worker.urllib.error.URLError(TimeoutError(60, "Operation timed out"))
 
@@ -518,7 +518,7 @@ class RetryPolicyTest(unittest.TestCase):
     def test_url_error_timeout_exhaustion_reports_attempts(self):
         """Тот же Errno 60, но каждый раз: попытки исчерпываются, пауз на одну меньше."""
         with mock.patch.object(
-            kimi_worker.urllib.request, "urlopen", side_effect=self.timeout_urlerror
+            kimi_worker.urllib.request, "urlopen", side_effect=self.timeout_urlerror()
         ) as opener:
             with self.assertRaises(RuntimeError) as caught:
                 self.call(profile={})
