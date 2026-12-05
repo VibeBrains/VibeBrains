@@ -8,8 +8,8 @@
       "history": []
     },
     "README.md": {
-      "version": 20,
-      "sha256": "95bb6b0524ed7b323b0afec6e813b611ddbf79992449d8752df256c9a66c1cc6",
+      "version": 21,
+      "sha256": "9abfbfc113e8112a7a62125705a83d687fb837e1e0e86b3601aa82f5cd967b44",
       "history": [
         "66163d07e6be83fddbe2dc4d8ffada1e0b59fe7b9b06481a86c61ab941885aaa",
         "f49d00e81147a9fa5015cb04e9be29df8169833262ba28264d921219dfcd2dbb",
@@ -29,7 +29,8 @@
         "e31827b2d815681bb997e6858dd34b892a70957d8974eec004d262926073ca92",
         "7d251b202708204ddd67bdf6bdc134659d58e3bf5da6d4adb2789106fef3ba41",
         "d4180c72b966f8c9bec5dfb002e0790bc59777c7866517f5b40e8de9ee00c029",
-        "d236b9fc317ac310cc2aa5b9773dd76f77c98d25aad9f5b7bd31ffca64c9a557"
+        "d236b9fc317ac310cc2aa5b9773dd76f77c98d25aad9f5b7bd31ffca64c9a557",
+        "95bb6b0524ed7b323b0afec6e813b611ddbf79992449d8752df256c9a66c1cc6"
       ]
     },
     "agents.json": {
@@ -1300,6 +1301,12 @@
       "history": [
         "56f4a1d6da07f8b2a27e4b99f7c6bd3c63b6ca916a300549b5aa3aadf76760cc"
       ],
+      "vibeVersion": "1.0.0"
+    },
+    "skills/personal-roast/SKILL.md": {
+      "version": 1,
+      "sha256": "bfb5023868d6b95d056b680f8c7af3bd16b2995822b69d9ba3c1b3d5e669ebfd",
+      "history": [],
       "vibeVersion": "1.0.0"
     },
     "skills/release-flow/SKILL.md": {
