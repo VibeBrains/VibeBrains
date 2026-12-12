@@ -8,8 +8,8 @@
       "history": []
     },
     "README.md": {
-      "version": 21,
-      "sha256": "9abfbfc113e8112a7a62125705a83d687fb837e1e0e86b3601aa82f5cd967b44",
+      "version": 22,
+      "sha256": "6b8195a2a619804c18b40935c4e77d4e19cb42640dd681278d10fa4e0e96f71e",
       "history": [
         "66163d07e6be83fddbe2dc4d8ffada1e0b59fe7b9b06481a86c61ab941885aaa",
         "f49d00e81147a9fa5015cb04e9be29df8169833262ba28264d921219dfcd2dbb",
@@ -30,7 +30,8 @@
         "7d251b202708204ddd67bdf6bdc134659d58e3bf5da6d4adb2789106fef3ba41",
         "d4180c72b966f8c9bec5dfb002e0790bc59777c7866517f5b40e8de9ee00c029",
         "d236b9fc317ac310cc2aa5b9773dd76f77c98d25aad9f5b7bd31ffca64c9a557",
-        "95bb6b0524ed7b323b0afec6e813b611ddbf79992449d8752df256c9a66c1cc6"
+        "95bb6b0524ed7b323b0afec6e813b611ddbf79992449d8752df256c9a66c1cc6",
+        "9abfbfc113e8112a7a62125705a83d687fb837e1e0e86b3601aa82f5cd967b44"
       ]
     },
     "agents.json": {
@@ -1271,6 +1272,22 @@
       "sha256": "b99d44335b4949445c70ef7b338a4bb52e93ea2b8f28c2c3a94e4f3526dd11b7",
       "history": [],
       "vibeVersion": "1.0.0"
+    },
+    "skills/known-problem-first/SKILL.md": {
+      "version": 1,
+      "sha256": "067b692d4cb2e2b994d27aa802ee7b63d528f6b822dd1b494728c249de989df3",
+      "history": [],
+      "vibeVersion": "1.0.0"
+    },
+    "skills/known-problem-first/references/known-problems.md": {
+      "version": 1,
+      "sha256": "5b1ff851efe766e4da9ab01f9be04ad878c79b0589daf430bff651272ab7f1df",
+      "history": []
+    },
+    "skills/known-problem-first/references/standards.md": {
+      "version": 1,
+      "sha256": "8469513feb8b01fcda623020db412e53dac53d26f0529e3091b481ddd15f6ec7",
+      "history": []
     },
     "skills/manage-spec-change/SKILL.md": {
       "version": 1,
