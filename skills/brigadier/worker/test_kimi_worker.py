@@ -673,5 +673,61 @@ class EnginePathTest(unittest.TestCase):
             self.assertEqual(kimi_worker.engine_binary(), str(expected))
 
 
+class HelpTest(unittest.TestCase):
+    """Справка: help и --help — один текст и код 0; ошибка разбора — подсказка в stderr."""
+
+    def worker(self, *args):
+        # Отдельный процесс: код возврата и потоки проверяются так, как их увидит вызывающий.
+        # Справка печатается до чтения ключа и до сети, поэтому тест ничего не читает и не звонит.
+        return subprocess.run(
+            [sys.executable, str(MODULE_PATH), *args],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={**os.environ, "BRIGADIER_WORKER_DEEPSEEK_KEY": "тестовый-ключ"},
+        )
+
+    def test_help_and_long_help_print_the_same_text(self):
+        by_command = self.worker("help")
+        by_flag = self.worker("--help")
+        self.assertEqual(by_command.returncode, 0, by_command.stderr)
+        self.assertEqual(by_flag.returncode, 0, by_flag.stderr)
+        self.assertEqual(by_command.stdout, by_flag.stdout)
+        self.assertTrue(by_command.stdout.strip())
+
+    def test_every_command_is_named_in_help(self):
+        text = self.worker("help").stdout
+        for command in kimi_worker.COMMANDS:
+            self.assertIn(command, text)
+
+    def test_run_flags_and_their_values_are_named_in_help(self):
+        text = self.worker("help").stdout
+        for flag in ("--dir", "--base", "--brief", "--mode", "--model", "--effort"):
+            self.assertIn(flag, text)
+        # Допустимые значения и модель по умолчанию видны в справке
+        for value in ("read", "write", "low", "high", "max", kimi_worker.DEFAULT_MODEL):
+            self.assertIn(value, text)
+
+    def test_run_help_prints_flags_and_runs_nothing(self):
+        result = self.worker("run", "--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--mode", result.stdout)
+        # Запуска не было: ни ходов, ни квитанций, ни обращения к ключу
+        self.assertNotIn("ход 1", result.stderr)
+
+    def test_unknown_command_fails_with_help_hint(self):
+        result = self.worker("frobnicate")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("справка", result.stderr)
+        self.assertIn("help", result.stderr)
+
+    def test_unknown_flag_fails_with_help_hint(self):
+        result = self.worker("check", "--frobnicate")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("справка", result.stderr)
+        self.assertIn("help", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

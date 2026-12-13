@@ -2,8 +2,9 @@
 # Очередь на тяжёлое для всех агентов машины: один слот, память проверяется перед стартом
 # Тяжёлое — сборки docker, нейросети, release-сборки, e2e с браузером, стенды, прогоны видео
 #
-# heavy run [--mem ГБ] [--name "проект: что"] -- команда …   ждёт слот и память, потом запускает
-# heavy status                                               кто держит слот и кто в очереди
+# Команды:
+#   heavy run [--mem ГБ] [--name "проект: что"] -- команда … — дождаться слота и памяти, потом запустить
+#   heavy status — кто держит слот и кто в очереди
 #
 # Слот и очередь — файлы в $HEAVY_DIR, запись одного агента не мешает другим
 # Слот умершего процесса освобождается сам: проверка по pid при каждом обращении
@@ -36,6 +37,25 @@ LOCK="$HEAVY_DIR/.lock"
 mkdir -p "$SLOTS" "$QUEUE"
 
 die() { echo "heavy: $*" >&2; exit 2; }
+
+# Справка — шапка файла: строки с # от второй до первой строки без #
+print_header() {
+  awk 'NR > 1 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
+}
+
+# Подвал одинаков у всех инструментов навыка; в шапку не входит, чтобы не повторяться
+show_help() {
+  print_header
+  printf '\n'
+  cat <<'EOF'
+Соседние инструменты навыка:
+  worker.sh      — исполнитель через claude -p на стороне провайдера: check, run, gates, merge, set-key, import-key, watch
+  kimi_worker.py — исполнитель без Claude Code: прямой API DeepSeek (check, run --mode read|write)
+  heavy          — очередь на тяжёлое: одна задача за раз (run, status)
+  zcode_key.sh   — свой ключ DeepSeek для клиента ZCode, отдельный от общего (set, check, remove, hook)
+  worker.ps1     — то же, что worker.sh, для Windows
+EOF
+}
 
 # Доступная память в ГБ
 # macOS — свободные, неактивные и спекулятивные страницы, Linux — MemAvailable
@@ -220,8 +240,10 @@ cmd_run() {
   return $rc
 }
 
-case "${1:-}" in
+[ $# -ge 1 ] || { show_help; exit 1; }
+case "$1" in
+  help|--help|-h) show_help; exit 0 ;;
   run) shift; cmd_run "$@" ;;
   status) cmd_status ;;
-  *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) echo "heavy: неизвестная команда «$1» — справка: heavy help" >&2; exit 1 ;;
 esac

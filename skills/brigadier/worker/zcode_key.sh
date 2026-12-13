@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
-# Свой ключ DeepSeek для клиента ZCode — отдельный от общей записи связки, которую читают Kimi и Claude Code
-#   zcode_key.sh set      — положить ключ: значение со stdin, в аргументах его нет; перед записью ключ проверяется на сервере
-#   zcode_key.sh check    — есть ли ключ и отвечает ли он; значения в выводе нет
-#   zcode_key.sh remove   — удалить запись
-#   zcode_key.sh hook     — для .zshenv: печатает ключ, только если оболочка принадлежит ZCode (ZCODE_SESSION_ID)
+# Свой ключ DeepSeek для клиента ZCode — отдельный от общей записи связки
 #
-# Как работает: оба исполнителя (worker.sh и kimi_worker.py) сначала смотрят переменную BRIGADIER_WORKER_DEEPSEEK_KEY,
+# Команды:
+#   zcode_key.sh set — положить ключ: значение со stdin, в аргументах его нет; перед записью ключ проверяется на сервере
+#   zcode_key.sh check — есть ли ключ и отвечает ли он; значения в выводе нет
+#   zcode_key.sh remove — удалить запись
+#   zcode_key.sh hook — для .zshenv: печатает ключ, только если оболочка принадлежит ZCode (ZCODE_SESSION_ID)
+#
+# Когда применять:
+#   Свой ключ нужен клиенту ZCode (GLM в ZCode и производные), когда хотят развести учёт расходов и лимиты DeepSeek
+#   с другими клиентами (Kimi, Claude Code), которые ходят по общей записи связки.
+#
+# Как работает: оба исполнителя сначала смотрят переменную BRIGADIER_WORKER_DEEPSEEK_KEY,
 # и только если она пуста — общую запись brigadier-worker-deepseek. Переменная ставится только в оболочке ZCode
-# (по ZCODE_SESSION_ID), поэтому Kimi и Claude Code продолжают ходить по общему ключу, не меняясь.
+# (по ZCODE_SESSION_ID), поэтому другие клиенты продолжают ходить по общему ключу, не меняясь.
 # Ключ для ZCode: второй, созданный в кабинете DeepSeek — https://platform.deepseek.com/api_keys
 
 set -euo pipefail
@@ -18,6 +24,25 @@ ENV_NAME="BRIGADIER_WORKER_DEEPSEEK_KEY"
 MARKER="# brigadier: свой ключ DeepSeek для ZCode"
 
 die() { echo "zcode_key: $*" >&2; exit 1; }
+
+# Справка — шапка файла: строки с # от второй до первой строки без #
+print_header() {
+  awk 'NR > 1 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
+}
+
+# Подвал одинаков у всех инструментов навыка; в шапку не входит, чтобы не повторяться
+show_help() {
+  print_header
+  printf '\n'
+  cat <<'EOF'
+Соседние инструменты навыка:
+  worker.sh      — исполнитель через claude -p на стороне провайдера: check, run, gates, merge, set-key, import-key, watch
+  kimi_worker.py — исполнитель без Claude Code: прямой API DeepSeek (check, run --mode read|write)
+  heavy          — очередь на тяжёлое: одна задача за раз (run, status)
+  zcode_key.sh   — свой ключ DeepSeek для клиента ZCode, отдельный от общего (set, check, remove, hook)
+  worker.ps1     — то же, что worker.sh, для Windows
+EOF
+}
 
 read_store() {
   local service="$1" value=""
@@ -87,10 +112,12 @@ cmd_hook() {
   return 0
 }
 
-case "${1:-}" in
+[ $# -ge 1 ] || { show_help; exit 1; }
+case "$1" in
+  help|--help|-h) show_help; exit 0 ;;
   set) cmd_set ;;
   check) cmd_check ;;
   remove) cmd_remove ;;
   hook) cmd_hook ;;
-  *) sed -n '2,8p' "$0" | sed -E 's/^# ?//'; exit 1 ;;
+  *) echo "zcode_key.sh: неизвестная команда «$1» — справка: zcode_key.sh help" >&2; exit 1 ;;
 esac

@@ -18,7 +18,15 @@
 - `worker.sh` — macOS и Linux
 - `worker.ps1` — Windows (не прогнан: на машине автора нет PowerShell)
 - `providers/<имя>.json` — профиль провайдера; сейчас `deepseek.json`
-- `test_kimi_worker.py`, `test_cargo_cache.sh` — проверки исполнителя (`python3 -m unittest worker/test_kimi_worker.py`, `bash worker/test_cargo_cache.sh`)
+- `zcode_key.sh` — свой ключ DeepSeek для клиента (macOS, см. «Свой ключ DeepSeek для клиента (ZCode)»)
+- `test_kimi_worker.py`, `test_cargo_cache.sh`, `test_help.sh` — проверки исполнителя (`python3 -m unittest worker/test_kimi_worker.py`, `bash worker/test_cargo_cache.sh`, `bash worker/test_help.sh`)
+
+## Справка
+
+У каждого инструмента есть справка: `worker.sh help`, `kimi_worker.py help`, `heavy help`, `zcode_key.sh help`
+`--help` и `-h` работают так же; без аргументов инструмент тоже печатает справку
+Справка берётся из шапки-комментария файла и показывает все команды
+Добавил команду — добавь строку в шапку; `worker/test_help.sh` ловит расхождение
 
 ## Kimi без Claude Code
 
@@ -134,14 +142,18 @@ Id запуска — время и pid, тот же штамп, что у жу�
 
 Значение идёт в хранилище не через аргументы процессов: на macOS через stdin `security -i`, на Linux через stdin `secret-tool`, на Windows через память процесса
 
-### Свой ключ DeepSeek для ZCode
+### Свой ключ DeepSeek для клиента (ZCode)
 
-Общая запись хранилища — одна на всех клиентов. Чтобы ZCode ходил в DeepSeek по своему ключу, а Kimi и Claude Code — по общему, есть `worker/zcode_key.sh` (macOS):
-- Второй ключ создаётся в кабинете DeepSeek и кладётся командой `zcode_key.sh set` — значение со stdin, перед записью проверяется на сервере; общий ключ под видом второго не принимается
-- Запись связки — `brigadier-worker-deepseek-zcode`, общая запись не трогается
-- Строка в `~/.zshenv` вызывает `zcode_key.sh hook` отдельным процессом bash и экспортирует `BRIGADIER_WORKER_DEEPSEEK_KEY`, только если в оболочке есть `ZCODE_SESSION_ID`; оба исполнителя читают эту переменную раньше общей записи
-- `zcode_key.sh check` — запись на месте и сервер отвечает; `zcode_key.sh remove` — удалить, ZCode вернётся к общему ключу
-- Вне ZCode (терминал, Kimi, Claude Code) переменная не ставится — эти клиенты работают по общей записи
+Нужен, когда несколько клиентов дёргают DeepSeek одним ключом, а учёт расходов и лимиты хотят развести
+Общая запись хранилища — одна на всех клиентов; чтобы ZCode ходил в DeepSeek по своему ключу, а Kimi и Claude Code — по общему, есть `worker/zcode_key.sh` (macOS)
+Второй ключ создаётся в кабинете DeepSeek и кладётся командой `zcode_key.sh set` — значение со stdin, перед записью проверяется на сервере; общий ключ под видом второго не принимается
+Запись связки — `brigadier-worker-deepseek-zcode`, общая запись не трогается
+Строка в `~/.zshenv` вызывает `zcode_key.sh hook` отдельным процессом bash и экспортирует `BRIGADIER_WORKER_DEEPSEEK_KEY`, только если в оболочке есть `ZCODE_SESSION_ID`; оба исполнителя читают эту переменную раньше общей записи
+`zcode_key.sh check` — запись на месте и сервер отвечает; `zcode_key.sh remove` — удалить, ZCode вернётся к общему ключу
+Вне ZCode (терминал, Kimi, Claude Code) переменная не ставится — эти клиенты работают по общей записи
+Другой клиент — тот же приём: своя запись в хранилище и своя переменная, которую исполнитель читает раньше общей записи
+Для провайдера, кроме DeepSeek, нужен профиль в `worker/providers/`
+Тонкое место: разделение держится на `ZCODE_SESSION_ID`; если у другого клиента эта переменная тоже есть, различать клиентов иначе
 
 ## Переход с прежней версии
 

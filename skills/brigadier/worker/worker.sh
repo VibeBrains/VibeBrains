@@ -4,18 +4,18 @@
 # Главная сессия остаётся на своей подписке: переменные подмены живут только в дочернем процессе
 #
 # Команды:
-#   worker.sh set-key <провайдер>
-#   worker.sh import-key <провайдер> [--from-file <путь> | --from-legacy]
-#   worker.sh check [провайдер]
+#   worker.sh set-key <провайдер> — положить ключ провайдера в связку
+#   worker.sh import-key <провайдер> [--from-file <путь> | --from-legacy] — перенести готовый ключ из файла, окружения или прежней записи
+#   worker.sh check [провайдер] — проверить, что ключ на месте и API отвечает
 #   worker.sh watch [путь к журналу хода] — печатать ход исполнителя вживую
-#   worker.sh gates --dir <worktree> [--target-dir <путь>] -- <команда гейтов…> — гейты и отпечаток дерева
-#   (--target-dir у run и gates сильнее общего кэша Cargo; выключатель кэша — BRIGADIER_WORKER_CARGO_TARGET=off)
+#   worker.sh run --provider <имя> --tier cheap|strong --effort <уровень> --mode read|write --dir <путь> --brief <файл или -> [--base <ref>] [--budget <usd>] [--bash-allow "<шаблон>"]… [--allow-main-tree] [--owner-approved] — запустить исполнителя на брифе
+#   worker.sh gates --dir <worktree> [--target-dir <путь>] -- <команда гейтов…> — прогнать гейты и записать отпечаток дерева
 #   worker.sh merge --dir <основное дерево> --branch <ветка> — влить ветку, только если отпечаток совпал
-#   worker.sh run --provider <имя> --tier cheap|strong --effort <уровень> --mode read|write \
-#                 --dir <путь> --brief <файл или -> [--base <ref>] [--budget <usd>] [--bash-allow "<шаблон>"]… [--allow-main-tree] [--owner-approved]
-#   (потолок цены запуска — maxRunUsd из профиля; --budget переопределяет его вручную)
-#   (strong — только с --owner-approved: без него скрипт отказывает до любого запуска)
-#   (write в основном дереве git: скрипт сам создаёт worktree и ветку brigadier/<время> от --base, по умолчанию HEAD)
+#
+# Потолок цены запуска — maxRunUsd профиля; --budget переопределяет его вручную
+# strong — только с --owner-approved: без него скрипт отказывает до любого запуска
+# write в основном дереве git: скрипт сам создаёт worktree и ветку brigadier/<время> от --base (по умолчанию HEAD)
+# --target-dir у run и gates сильнее общего кэша Cargo; выключатель кэша — BRIGADIER_WORKER_CARGO_TARGET=off
 #
 # Ключ в аргументы командной строки не попадает никогда: ни в свои, ни в чужие процессы
 
@@ -392,8 +392,27 @@ except Exception:
   rm -f "$event_file"
 }
 
+# Справка — шапка файла: строки с # от второй до первой строки без #
+print_header() {
+  awk 'NR > 1 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
+}
+
+# Подвал одинаков у всех инструментов навыка; в шапку не входит, чтобы не повторяться
+show_help() {
+  print_header
+  printf '\n'
+  cat <<'EOF'
+Соседние инструменты навыка:
+  worker.sh      — исполнитель через claude -p на стороне провайдера: check, run, gates, merge, set-key, import-key, watch
+  kimi_worker.py — исполнитель без Claude Code: прямой API DeepSeek (check, run --mode read|write)
+  heavy          — очередь на тяжёлое: одна задача за раз (run, status)
+  zcode_key.sh   — свой ключ DeepSeek для клиента ZCode, отдельный от общего (set, check, remove, hook)
+  worker.ps1     — то же, что worker.sh, для Windows
+EOF
+}
+
 usage() {
-  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  print_header >&2
   exit 1
 }
 
@@ -813,7 +832,7 @@ cmd_check() {
   need_python
   receipt_begin check "$(canonical_dir .)" ""
   # find_profile считается в подоболочке: причина die оттуда не вернётся — записываем свою
-  profile="$(find_profile "$provider")" || { receipt_note "нет профиля провайдера «$provider»"; exit 1; }
+  profile="$(find_profile "$provider")" || { receipt_note "нет профиля провайдера «${provider}»"; exit 1; }
   base="$(prof_get "$profile" baseUrl)" || die "в профиле нет baseUrl"
   model="$(prof_get "$profile" tiers.cheap.model)" || die "в профиле нет tiers.cheap.model"
   RECEIPT_MODEL="$model"
@@ -822,8 +841,8 @@ cmd_check() {
     echo "check: $provider — ключ не найден (хранилище секретов или переменная окружения)" >&2
     legacy_key_hint "$profile" "$provider" || true
     BRIGADIER_PHASE=""
-    receipt_note "ключ провайдера «$provider» не найден"
-    brigadier_event check-failed --reason "ключ провайдера «$provider» не найден"
+    receipt_note "ключ провайдера «${provider}» не найден"
+    brigadier_event check-failed --reason "ключ провайдера «${provider}» не найден"
     return 1
   fi
   body_file="$(mktemp)"
@@ -1402,13 +1421,13 @@ cmd_run() {
 
   local profile model efforts cheap_model
   # find_profile считается в подоболочке: причина die оттуда не вернётся — записываем свою
-  profile="$(find_profile "$provider")" || { receipt_note "нет профиля провайдера «$provider»"; exit 1; }
-  model="$(prof_get "$profile" "tiers.$tier.model")" || die "в профиле нет ступени «$tier»"
+  profile="$(find_profile "$provider")" || { receipt_note "нет профиля провайдера «${provider}»"; exit 1; }
+  model="$(prof_get "$profile" "tiers.$tier.model")" || die "в профиле нет ступени «${tier}»"
   RECEIPT_MODEL="$model"
   cheap_model="$(prof_get "$profile" tiers.cheap.model)" || die "в профиле нет tiers.cheap.model"
   efforts="$(prof_get "$profile" efforts)" || die "в профиле нет списка efforts"
   [ -n "$effort" ] || effort="$(prof_get "$profile" defaultEffort)" || die "не задан --effort и нет defaultEffort"
-  case ",$efforts," in *",$effort,"*) ;; *) die "уровень «$effort» не из списка провайдера: $efforts" ;; esac
+  case ",$efforts," in *",$effort,"*) ;; *) die "уровень «${effort}» не из списка провайдера: $efforts" ;; esac
   if [ -n "$budget" ]; then
     [[ "$budget" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "--budget — число в долларах, например 0.30"
   else
@@ -1462,7 +1481,7 @@ cmd_run() {
   key="$(read_key "$profile")"
   if [ -z "$key" ]; then
     legacy_key_hint "$profile" "$provider" || true
-    die "ключ провайдера «$provider» не найден: worker.sh set-key $provider"
+    die "ключ провайдера «${provider}» не найден: worker.sh set-key $provider"
   fi
   base="$(prof_get "$profile" baseUrl)" || die "в профиле нет baseUrl"
 
@@ -1494,7 +1513,7 @@ cmd_run() {
     # База worktree: --base, по умолчанию HEAD — основное дерево может стоять на чужой ветке
     [ -n "$base_ref" ] || base_ref="HEAD"
     git -C "$dir" rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null ||
-      die "в репозитории $dir нет ref «$base_ref»: worktree не от чего создавать"
+      die "в репозитории $dir нет ref «${base_ref}»: worktree не от чего создавать"
     wt_base="$(git -C "$dir" rev-parse --short "$base_ref^{commit}" 2>/dev/null)" || die "в репозитории $dir нет коммитов: нечего брать за основу worktree"
     # Штамп с суффиксом процесса общий с журналом хода: исполнители в одну секунду не совпадают именами
     wt_branch="$BRANCH_PREFIX/$run_stamp"
@@ -1717,10 +1736,11 @@ cmd_merge() {
 }
 
 main() {
-  [ $# -ge 1 ] || usage
+  [ $# -ge 1 ] || { show_help; exit 1; }
   local sub="$1"
   shift
   case "$sub" in
+    help|--help|-h) show_help; exit 0 ;;
     set-key) cmd_set_key "$@" ;;
     import-key) cmd_import_key "$@" ;;
     check) cmd_check "$@" ;;
@@ -1728,7 +1748,7 @@ main() {
     run) cmd_run "$@" ;;
     gates) cmd_gates "$@" ;;
     merge) cmd_merge "$@" ;;
-    *) usage ;;
+    *) echo "worker.sh: неизвестная команда «${sub}» — справка: worker.sh help" >&2; exit 1 ;;
   esac
 }
 

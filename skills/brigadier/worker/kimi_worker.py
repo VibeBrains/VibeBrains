@@ -36,6 +36,13 @@ RETRYABLE_HTTP_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 # Тайм-ауты: длинный запрос хода и короткая проверка check — разные именованные значения
 RUN_TIMEOUT_SEC = 180
 CHECK_TIMEOUT_SEC = 30
+# Команды воркера: из этого словаря строятся и choices, и раздел «Команды» справки — один источник
+COMMANDS = {
+    "check": "проверить доступ к API: один короткий запрос, ответ модели в stdout",
+    "run": "выполнить задачу по брифу: ходы модели с инструментами, итоговая строка в stdout",
+    "help": "показать эту справку и выйти (то же, что --help)",
+}
+DEFAULT_MODEL = "deepseek-flash"
 VIBEMEMORY_BIN = "vibememory"
 # Заголовок коммита: первая строка брифа без служебной приставки, не длиннее 72 символов
 TITLE_PREFIX = "Задача (write):"
@@ -686,16 +693,88 @@ def run(args):
         print(summary_line(args.model, args.effort, tokens_in, tokens_out, line["costUsd"], time.monotonic() - started))
 
 
+class WorkerArgumentParser(argparse.ArgumentParser):
+    """Ошибки разбора — в stderr по-русски и с подсказкой, как открыть справку."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        print(f"ошибка: {message}", file=sys.stderr)
+        print("справка: kimi_worker.py help (или kimi_worker.py --help)", file=sys.stderr)
+        raise SystemExit(2)
+
+
+def build_parser():
+    """Единственный источник справки: команды, флаги, значения по умолчанию и допустимые значения."""
+    commands_help = "\n".join(f"  {name:<7} {text}" for name, text in COMMANDS.items())
+    parser = WorkerArgumentParser(
+        prog="kimi_worker.py",
+        description=(
+            "Внешний исполнитель DeepSeek для Kimi-бригадира: прямой OpenAI-совместимый API, "
+            "модель работает инструментами в переданном каталоге."
+        ),
+        epilog=(
+            "Команды:\n"
+            f"{commands_help}\n"
+            "\n"
+            "Примеры:\n"
+            "  kimi_worker.py check\n"
+            "  kimi_worker.py run --mode write --dir ~/src/project < brief.md\n"
+            "\n"
+            "Справка: kimi_worker.py help — то же, что kimi_worker.py --help."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        add_help=False,
+    )
+    parser.add_argument(
+        "command",
+        choices=list(COMMANDS),
+        help="команда; перечень и смысл — в разделе «Команды» ниже",
+    )
+    parser.add_argument(
+        "-h", "--help", action="help", help="показать эту справку и выйти"
+    )
+    parser.add_argument(
+        "--dir", default=".", help="каталог работы (по умолчанию: текущий каталог «.»)"
+    )
+    parser.add_argument(
+        "--base", default="HEAD", help="база worktree для режима write (по умолчанию: HEAD)"
+    )
+    parser.add_argument(
+        "--brief", default="-", help="файл брифа; «-» — читать бриф из stdin (по умолчанию: -)"
+    )
+    parser.add_argument(
+        "--mode",
+        choices=["read", "write"],
+        default="read",
+        help=(
+            "режим работы: read — только чтение, write — правки в отдельном worktree "
+            "(допустимо: read|write; по умолчанию: read)"
+        ),
+    )
+    parser.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        help=f"модель DeepSeek (по умолчанию: {DEFAULT_MODEL})",
+    )
+    parser.add_argument(
+        "--effort",
+        choices=["low", "high", "max"],
+        default="high",
+        help=(
+            "усилие рассуждения reasoning_effort "
+            "(допустимо: low|high|max; по умолчанию: high)"
+        ),
+    )
+    return parser
+
+
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["check", "run"])
-    parser.add_argument("--dir", default=".")
-    parser.add_argument("--base", default="HEAD")
-    parser.add_argument("--brief", default="-")
-    parser.add_argument("--mode", choices=["read", "write"], default="read")
-    parser.add_argument("--model", default="deepseek-flash")
-    parser.add_argument("--effort", choices=["low", "high", "max"], default="high")
+    parser = build_parser()
     args = parser.parse_args()
+    # Команда help: тот же текст, что у --help, код 0, и ничего не запускается
+    if args.command == "help":
+        sys.stdout.write(parser.format_help())
+        return
     SIGNAL_STATE["number"] = None
     try:
         signal.signal(signal.SIGTERM, on_signal)
