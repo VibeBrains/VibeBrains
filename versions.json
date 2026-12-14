@@ -857,8 +857,8 @@
       "history": []
     },
     "skills/brigadier/SKILL.md": {
-      "version": 29,
-      "sha256": "b516fd6f488b9225d0d872159310b6df287425da476d1df3698abb28cf76ee24",
+      "version": 30,
+      "sha256": "3361653042aacd03d44d40b885483635f9668247e8183e8c6ae5035ad6de0d46",
       "history": [
         "0b9b4d3c24c8c1a68fe10d60dce64353a00dfcbe4506a37f0d2ecc6898578e9d",
         "341160d2a78b4351f5105c76cd9619db7f37a32c458015b4399870703eeead3a",
@@ -887,9 +887,10 @@
         "f5d5c1ce2af94125bbc470c846fc3880f8782c8f7dd405e12435d7b926ac953b",
         "4df83909954d58cbfca4a33826b0a0be795d7d70bb9080dc5866e3b45e77d560",
         "8cd0e7dac5c186404c48b73662bc8bd204bc9b09f52cff2b2b3d11aa0a59498e",
-        "2aa2e1bba986c446ba5081a4b17bc1a1bc0be83895d6695fb4a8d4ab2fb08f26"
+        "2aa2e1bba986c446ba5081a4b17bc1a1bc0be83895d6695fb4a8d4ab2fb08f26",
+        "b516fd6f488b9225d0d872159310b6df287425da476d1df3698abb28cf76ee24"
       ],
-      "vibeVersion": "1.5.1"
+      "vibeVersion": "1.5.2"
     },
     "skills/brigadier/evals/evals.json": {
       "version": 4,
@@ -1038,11 +1039,12 @@
       ]
     },
     "skills/brigadier/worker/zcode_key.sh": {
-      "version": 3,
-      "sha256": "2b1a745f4807cf96bc1e9105761c4bb59bda082d1767b0f995dd55681ea9a2b8",
+      "version": 4,
+      "sha256": "aa40f591a4a6153a0390bc080ce7a3fa89db1823f3f7e8f90d03dfe3a6f0157b",
       "history": [
         "51d44b901fdbe152e28e8e35aac32f98f37774347a8a746237043215bd9f3fc0",
-        "e9bee1c8a94016ad95bab3780b81d50e3e63cc8fe23ea4bbbab6b570ff2868ba"
+        "e9bee1c8a94016ad95bab3780b81d50e3e63cc8fe23ea4bbbab6b570ff2868ba",
+        "2b1a745f4807cf96bc1e9105761c4bb59bda082d1767b0f995dd55681ea9a2b8"
       ]
     },
     "skills/codebase-design/DEEPENING.md": {

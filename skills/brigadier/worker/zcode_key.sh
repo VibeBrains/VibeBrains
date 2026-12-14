@@ -135,9 +135,9 @@ cmd_current() {
     echo "zcode_key: сессия ${ZCODE_SESSION_ID} — ${model%%|*}, модель ${model#*|}"
   fi
   if session_gets_own_key "$model"; then
-    own="своя запись $SERVICE"
+    own="ключ из своей записи $SERVICE"
   else
-    own="общая запись $SHARED_SERVICE"
+    own="ключ из общей записи $SHARED_SERVICE"
   fi
   if [ -n "${!ENV_NAME:-}" ]; then
     if [ "${!ENV_NAME}" = "$(read_store "$SERVICE")" ]; then
