@@ -160,10 +160,10 @@ if command -v security >/dev/null 2>&1 && command -v sqlite3 >/dev/null 2>&1; th
       BRIGADIER_ZCODE_KEY_SERVICE="$TEST_SERVICE" bash "$ZCODE" current
   }
   OUT="$(current_for s-glm)"
-  printf '%s\n' "$OUT" | grep -Fq -- "своя запись $TEST_SERVICE" || fail "current: сессии на модели из списка не названа своя запись"
+  printf '%s\n' "$OUT" | grep -Fq -- "ключ из своей записи $TEST_SERVICE" || fail "current: сессии на модели из списка не названа своя запись"
   printf '%s\n' "$OUT" | grep -Fq -- "GLM-5.4" || fail "current: не названа модель сессии"
   OUT="$(current_for s-kimi)"
-  printf '%s\n' "$OUT" | grep -Fq -- "общая запись" || fail "current: сессии на другой модели не названа общая запись"
+  printf '%s\n' "$OUT" | grep -Fq -- "ключ из общей записи" || fail "current: сессии на другой модели не названа общая запись"
   OUT="$(current_for s-nobody)"
   printf '%s\n' "$OUT" | grep -Fq -- "не найдена" || fail "current: неизвестная сессия не названа неизвестной"
   printf '%s\n' "$OUT" | grep -Fq -- "$TEST_KEY" && fail "current: в выводе есть значение ключа"
