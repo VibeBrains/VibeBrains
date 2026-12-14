@@ -125,6 +125,56 @@ for tool in "$HEAVY" "$ZCODE"; do
 done
 echo "ок: подвал «Соседние инструменты» одинаков у трёх инструментов"
 
+# Выбор по модели сессии: свой ключ получают только сессии ZCode на провайдерах из списка
+# Временная запись связки с пустышкой и временная база журнала; настоящие записи не читаются и не пишутся
+if command -v security >/dev/null 2>&1 && command -v sqlite3 >/dev/null 2>&1; then
+  TEST_SERVICE="brigadier-worker-deepseek-zcode-test-$$"
+  TEST_KEY="test-key-value-$$"
+  TEST_DB="$TMP/zcode.db"
+  cleanup_test_key() { security delete-generic-password -s "$TEST_SERVICE" -a "$USER" >/dev/null 2>&1 || true; }
+  trap 'rm -rf "$TMP"; cleanup_test_key' EXIT
+  cleanup_test_key
+  printf 'add-generic-password -U -s "%s" -a "%s" -w "%s"\n' "$TEST_SERVICE" "$USER" "$TEST_KEY" | security -i >/dev/null 2>&1 ||
+    fail "не удалось создать временную запись связки"
+  sqlite3 "$TEST_DB" "CREATE TABLE model_usage (session_id text, provider_id text, model_id text, started_at integer);
+    INSERT INTO model_usage VALUES ('s-glm','zai-api','GLM-5.4',1),('s-kimi','kimi-code-intl','k3.1-pro',1);"
+  # Вывод hook для сессии: база и список провайдеров — через окружение, переменная ключа снята
+  hook_for() { # сессия, база, список
+    env -u BRIGADIER_WORKER_DEEPSEEK_KEY ZCODE_SESSION_ID="$1" ZCODE_DB="$2" \
+      BRIGADIER_ZCODE_KEY_PROVIDERS="$3" BRIGADIER_ZCODE_KEY_SERVICE="$TEST_SERVICE" bash "$ZCODE" hook
+  }
+  check_eq "сессия на модели из списка получает свой ключ" "$TEST_KEY" "$(hook_for s-glm "$TEST_DB" zai-api)"
+  check_eq "сессия ZCode на другой модели ключ не получает" "" "$(hook_for s-kimi "$TEST_DB" zai-api)"
+  check_eq "неизвестная сессия ключ не получает" "" "$(hook_for s-nobody "$TEST_DB" zai-api)"
+  check_eq "нет базы журнала — ключ не выдаётся" "" "$(hook_for s-glm "$TMP/no.db" zai-api)"
+  check_eq "сессия вне ZCode ключ не получает" "" "$(env -u BRIGADIER_WORKER_DEEPSEEK_KEY -u ZCODE_SESSION_ID ZCODE_DB="$TEST_DB" BRIGADIER_ZCODE_KEY_SERVICE="$TEST_SERVICE" bash "$ZCODE" hook)"
+  check_eq "список провайдеров переопределяется" "$TEST_KEY" "$(hook_for s-kimi "$TEST_DB" kimi-code-intl)"
+  check_eq "по переопределённому списку другая модель ключ не получает" "" "$(hook_for s-glm "$TEST_DB" kimi-code-intl)"
+  # Переменная уже задана — hook молчит: строка .zshenv оставляет её как есть
+  check_eq "уже заданная переменная не перебивается" "" "$(env BRIGADIER_WORKER_DEEPSEEK_KEY=ручное ZCODE_SESSION_ID=s-glm ZCODE_DB="$TEST_DB" BRIGADIER_ZCODE_KEY_SERVICE="$TEST_SERVICE" bash "$ZCODE" hook)"
+  echo "ок: свой ключ получают только сессии ZCode на моделях из списка"
+
+  # current: называет ключ и причину, значения ключа в выводе нет
+  current_for() { # сессия
+    env -u BRIGADIER_WORKER_DEEPSEEK_KEY ZCODE_SESSION_ID="$1" ZCODE_DB="$TEST_DB" \
+      BRIGADIER_ZCODE_KEY_SERVICE="$TEST_SERVICE" bash "$ZCODE" current
+  }
+  OUT="$(current_for s-glm)"
+  printf '%s\n' "$OUT" | grep -Fq -- "своя запись $TEST_SERVICE" || fail "current: сессии на модели из списка не названа своя запись"
+  printf '%s\n' "$OUT" | grep -Fq -- "GLM-5.4" || fail "current: не названа модель сессии"
+  OUT="$(current_for s-kimi)"
+  printf '%s\n' "$OUT" | grep -Fq -- "общая запись" || fail "current: сессии на другой модели не названа общая запись"
+  OUT="$(current_for s-nobody)"
+  printf '%s\n' "$OUT" | grep -Fq -- "не найдена" || fail "current: неизвестная сессия не названа неизвестной"
+  printf '%s\n' "$OUT" | grep -Fq -- "$TEST_KEY" && fail "current: в выводе есть значение ключа"
+  OUT="$(env BRIGADIER_WORKER_DEEPSEEK_KEY="$TEST_KEY" ZCODE_SESSION_ID=s-glm ZCODE_DB="$TEST_DB" BRIGADIER_ZCODE_KEY_SERVICE="$TEST_SERVICE" bash "$ZCODE" current)"
+  printf '%s\n' "$OUT" | grep -Fq -- "свой" || fail "current: заданная своя переменная не распознана"
+  printf '%s\n' "$OUT" | grep -Fq -- "$TEST_KEY" && fail "current: в выводе есть значение ключа"
+  echo "ок: current называет ключ и причину без значения ключа"
+else
+  echo "пропущено: выбор по модели сессии (нужны security и sqlite3)"
+fi
+
 check_tool "$WORKER" worker.sh
 check_tool "$HEAVY" heavy
 check_tool "$ZCODE" zcode_key.sh

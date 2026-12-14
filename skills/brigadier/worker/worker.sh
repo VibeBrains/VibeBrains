@@ -406,7 +406,7 @@ show_help() {
   worker.sh      — исполнитель через claude -p на стороне провайдера: check, run, gates, merge, set-key, import-key, watch
   kimi_worker.py — исполнитель без Claude Code: прямой API DeepSeek (check, run --mode read|write)
   heavy          — очередь на тяжёлое: одна задача за раз (run, status)
-  zcode_key.sh   — свой ключ DeepSeek для клиента ZCode, отдельный от общего (set, check, remove, hook)
+  zcode_key.sh   — свой ключ DeepSeek для сессий ZCode на заданных моделях (set, check, current, remove, hook)
   worker.ps1     — то же, что worker.sh, для Windows
 EOF
 }
