@@ -620,16 +620,18 @@
       "vibeVersion": "1.0.0"
     },
     "rules/dev-engine.mdc": {
-      "version": 6,
-      "sha256": "58f0fe42d8969ae2c004759297b4f02d3b355906ffa484e901af3ce34b78011b",
+      "version": 8,
+      "sha256": "aad6ef2d23deb71f5f4ca5c7ca56379fe44e2b3803e81061e8cbb157269b577c",
       "history": [
         "9df1f33060c133ffabc55f0158c9a3e2aa1bcd9f1c16e5ae5324b7e8f6204891",
         "6c00af49f895afd3d8da1d563da85e4f92de41c4b043a889c8baf4d91af7eb05",
         "202dd9bae340937c8791cafb2b4487561a54cd220c32f5d6f2f628efea443a34",
         "fac2095d9fc580148f536fab51b5331f46b1a3d2cfe1bd25f56f6c830e888cc7",
-        "9469eb10d1285c314c7a20bb498960965d1bf7a3f61ebcd9466c957d85b72ee8"
+        "9469eb10d1285c314c7a20bb498960965d1bf7a3f61ebcd9466c957d85b72ee8",
+        "58f0fe42d8969ae2c004759297b4f02d3b355906ffa484e901af3ce34b78011b",
+        "55c43de364bffbc098480f1e0f9958267fa209638a4a6b3f13074bb04bb2e652"
       ],
-      "vibeVersion": "1.2.0"
+      "vibeVersion": "1.6.0"
     },
     "rules/heavy-queue.mdc": {
       "version": 2,
