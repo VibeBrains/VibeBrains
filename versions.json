@@ -1291,10 +1291,12 @@
       "history": []
     },
     "skills/lay-it-out/SKILL.md": {
-      "version": 1,
-      "sha256": "1c0fadfc0a7cd670f217fd8aee3e90e2046c11bb6d6544f238804d8c3d798ee9",
-      "history": [],
-      "vibeVersion": "1.0.0"
+      "version": 2,
+      "sha256": "e1ba07007a83717449a05897938207ac116e5ebc5c695ce63c52192249b37258",
+      "history": [
+        "1c0fadfc0a7cd670f217fd8aee3e90e2046c11bb6d6544f238804d8c3d798ee9"
+      ],
+      "vibeVersion": "1.0.1"
     },
     "skills/manage-spec-change/SKILL.md": {
       "version": 1,
