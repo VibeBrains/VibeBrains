@@ -1232,10 +1232,12 @@
       "history": []
     },
     "skills/google-sheets-docs/SKILL.md": {
-      "version": 1,
-      "sha256": "158369af55c0662cdbf90620001e89492fa2aaaae76c25cdbee5525b6670438b",
-      "history": [],
-      "vibeVersion": "1.0.0"
+      "version": 2,
+      "sha256": "6ca4bc82d8bf960e50331e1c3e92af3f384fd71fea087e148d7618ffbe59f9c0",
+      "history": [
+        "158369af55c0662cdbf90620001e89492fa2aaaae76c25cdbee5525b6670438b"
+      ],
+      "vibeVersion": "1.0.1"
     },
     "skills/google-sheets-docs/server/gauth.py": {
       "version": 1,
