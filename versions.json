@@ -8,8 +8,8 @@
       "history": []
     },
     "README.md": {
-      "version": 24,
-      "sha256": "a3f1804d6d504bc3360fe74a968739e3a2a1d05d40826cef01413aa8a136a205",
+      "version": 25,
+      "sha256": "3eb18c74854fb9473ae62863b5da35c404ffc9a53a02eb84cd58b9e254762b6e",
       "history": [
         "66163d07e6be83fddbe2dc4d8ffada1e0b59fe7b9b06481a86c61ab941885aaa",
         "f49d00e81147a9fa5015cb04e9be29df8169833262ba28264d921219dfcd2dbb",
@@ -33,7 +33,8 @@
         "95bb6b0524ed7b323b0afec6e813b611ddbf79992449d8752df256c9a66c1cc6",
         "9abfbfc113e8112a7a62125705a83d687fb837e1e0e86b3601aa82f5cd967b44",
         "6b8195a2a619804c18b40935c4e77d4e19cb42640dd681278d10fa4e0e96f71e",
-        "3969e7dd8cab1cfa177388e564ffb0f4495edaa6460cad896b908aefcf0e0ece"
+        "3969e7dd8cab1cfa177388e564ffb0f4495edaa6460cad896b908aefcf0e0ece",
+        "a3f1804d6d504bc3360fe74a968739e3a2a1d05d40826cef01413aa8a136a205"
       ]
     },
     "agents.json": {
@@ -1228,6 +1229,22 @@
     "skills/example/evals/snippet.ts": {
       "version": 1,
       "sha256": "dbe1056f9498079287e9fed95a5a6c6673c6e52436f3e0e16b87fefd087c281c",
+      "history": []
+    },
+    "skills/google-sheets-docs/SKILL.md": {
+      "version": 1,
+      "sha256": "158369af55c0662cdbf90620001e89492fa2aaaae76c25cdbee5525b6670438b",
+      "history": [],
+      "vibeVersion": "1.0.0"
+    },
+    "skills/google-sheets-docs/server/gauth.py": {
+      "version": 1,
+      "sha256": "3204a695f599e7d72a30dbb34937393e3226b5b9878c12ea73a5ce05e4fb13c9",
+      "history": []
+    },
+    "skills/google-sheets-docs/server/server.py": {
+      "version": 1,
+      "sha256": "1e1f903a2ae1e0ed037d883a2d09443edb09bc3108034a6dbd41519b2ce5a159",
       "history": []
     },
     "skills/grill/SKILL.md": {
