@@ -1232,13 +1232,14 @@
       "history": []
     },
     "skills/google-sheets-docs/SKILL.md": {
-      "version": 3,
-      "sha256": "e28d37841bba18971651297e5f436719a8b16ab30ec40e4e978a299a34f59ecf",
+      "version": 4,
+      "sha256": "853c9c8c0132e0200cb313a4c318e84754493de9ccad28171c3f306f24a2261e",
       "history": [
         "158369af55c0662cdbf90620001e89492fa2aaaae76c25cdbee5525b6670438b",
-        "6ca4bc82d8bf960e50331e1c3e92af3f384fd71fea087e148d7618ffbe59f9c0"
+        "6ca4bc82d8bf960e50331e1c3e92af3f384fd71fea087e148d7618ffbe59f9c0",
+        "e28d37841bba18971651297e5f436719a8b16ab30ec40e4e978a299a34f59ecf"
       ],
-      "vibeVersion": "1.0.2"
+      "vibeVersion": "1.0.3"
     },
     "skills/google-sheets-docs/server/gauth.py": {
       "version": 1,
@@ -1246,9 +1247,11 @@
       "history": []
     },
     "skills/google-sheets-docs/server/server.py": {
-      "version": 1,
-      "sha256": "1e1f903a2ae1e0ed037d883a2d09443edb09bc3108034a6dbd41519b2ce5a159",
-      "history": []
+      "version": 2,
+      "sha256": "d7a1a9a4e3008068c1ebaaf34d2a0cbfce33c2f5cab3c10dca56473d054207b1",
+      "history": [
+        "1e1f903a2ae1e0ed037d883a2d09443edb09bc3108034a6dbd41519b2ce5a159"
+      ]
     },
     "skills/grill/SKILL.md": {
       "version": 3,

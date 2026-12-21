@@ -211,15 +211,15 @@ def doc_read(document_id: str, max_chars: int = 60000) -> dict:
         if "paragraph" in block:
             p = block["paragraph"]
             text = "".join(el.get("textRun", {}).get("content", "") for el in p.get("elements", []))
-            if text.strip():
-                style = p.get("paragraphStyle", {}).get("namedStyleType", "")
-                if style == "HEADING_1":
-                    text = "# " + text.strip()
-                elif style == "HEADING_2":
-                    text = "## " + text.strip()
-                elif style == "HEADING_3":
-                    text = "### " + text.strip()
-                out.append(text)
+            text = text.rstrip("\n")
+            style = p.get("paragraphStyle", {}).get("namedStyleType", "")
+            if style == "HEADING_1":
+                text = "# " + text.strip()
+            elif style == "HEADING_2":
+                text = "## " + text.strip()
+            elif style == "HEADING_3":
+                text = "### " + text.strip()
+            out.append(text)
         elif "table" in block:
             for row in block["table"].get("tableRows", []):
                 cells = []
@@ -242,25 +242,26 @@ def doc_read(document_id: str, max_chars: int = 60000) -> dict:
 def doc_append(document_id: str, text: str) -> dict:
     try:
         d = docs().documents().get(documentId=file_id(document_id)).execute()
-        end = d.get("body", {}).get("content", [])[-1]["endIndex"]
+        # Вставлять можно только перед последним переводом строки тела: индекс endIndex сам Гугл отвергает
+        pos = d.get("body", {}).get("content", [])[-1]["endIndex"] - 1
         requests = []
+        paragraphs = 0
         for line in text.split("\n"):
             m = re.match(r"^(#{1,3}) (.*)$", line)
-            if m:
-                level = len(m.group(1))
-                requests.append({"insertText": {"location": {"index": end}, "text": m.group(2)}})
+            heading = len(m.group(1)) if m else 0
+            body = m.group(2) if m else line
+            requests.append({"insertText": {"location": {"index": pos}, "text": body + "\n"}})
+            if heading:
                 requests.append({"updateParagraphStyle": {
-                    "range": {"startIndex": end, "endIndex": end + len(m.group(2))},
-                    "paragraphStyle": {"namedStyleType": f"HEADING_{level}"}, "fields": "namedStyleType",
+                    "range": {"startIndex": pos, "endIndex": pos + len(body)},
+                    "paragraphStyle": {"namedStyleType": f"HEADING_{heading}"}, "fields": "namedStyleType",
                 }})
-                end += len(m.group(2)) + 1
-            else:
-                requests.append({"insertText": {"location": {"index": end}, "text": line}})
-                end += len(line) + 1
+            pos += len(body) + 1
+            paragraphs += 1
         docs().documents().batchUpdate(documentId=d["documentId"], body={"requests": requests}).execute()
     except HttpError as e:
         return {"error": _err(e)}
-    return {"document_id": d.get("documentId", ""), "appended_paragraphs": len(requests)}
+    return {"document_id": d.get("documentId", ""), "appended_paragraphs": paragraphs}
 
 
 @mcp.tool(description=(
