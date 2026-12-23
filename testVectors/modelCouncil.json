@@ -1,0 +1,137 @@
+{
+  "_comment": "Ориентиры кодинг-бенчмарков для «совета моделей»: служебный файл набора, продукты читают его из сборки, в проекты он не засевается (products.json адресует его никому). Числа взяты из сводок VibeDigests за 13–17.12.2026; у каждой строки — источник и дата данных. Не верить одному бенчу: разброс между бенчами и страницами — часть факта, одна цифра не доказывает класс модели. Порядок строк задаёт порядок в справке промпта и отчёта. Собрано 17.12.2026.",
+  "version": 1,
+  "asOf": "17.12.2026",
+  "caution": "Не верить одному бенчу: разброс между бенчами и источниками — часть факта. Одна цифра не доказывает класс модели: у MiniMax M4 58.54 против подтверждённых 44.95.",
+  "conclusion": "DeepSeek V4.1 Flash 1214: основной ориентир — независимый tbench 57.0, вендорские 61.1 вторичны (+4.1 п.п. к независимому). 57.0 за $0.1k прогона — повод пересмотреть класс дешёвого исполнителя, но независимая точка пока одна (в Vals и Artificial Analysis записи нет).",
+  "benchmarks": {
+    "tbench-tb-4-1": "tbench.ai TB 4.1",
+    "vals-tb-4-1": "Vals TB 4.1",
+    "vals-tb-4-0": "Vals TB 4.0"
+  },
+  "rows": [
+    {
+      "model": "GPT-6.3 Astra",
+      "benchmark": "tbench-tb-4-1",
+      "value": "68.2",
+      "spread": "2.1",
+      "rank": 2,
+      "kind": "independent",
+      "source": "https://www.tbench.ai/leaderboard",
+      "date": "13.12.2026",
+      "note": "замечено 13.12, подтверждено 17.12"
+    },
+    {
+      "model": "GPT-6.3 Astra",
+      "benchmark": "vals-tb-4-0",
+      "value": "68.69",
+      "rank": 1,
+      "kind": "independent",
+      "source": "https://www.vals.ai/benchmarks/terminal-bench-4",
+      "date": "09.12.2026",
+      "note": "таблица as of 09.12, замечено 13.12; $5.53/задача"
+    },
+    {
+      "model": "GPT-6.3 Astra",
+      "benchmark": "vals-tb-4-1",
+      "value": "71.72",
+      "rank": 1,
+      "kind": "independent",
+      "source": "https://www.vals.ai/benchmarks/terminal-bench-4-1",
+      "date": "12.12.2026",
+      "note": "снапшот as of 12.12, перепроверено 17.12; $5.53/задача"
+    },
+    {
+      "model": "Fable 5.2",
+      "benchmark": "vals-tb-4-1",
+      "value": "66.16",
+      "rank": 2,
+      "kind": "independent",
+      "source": "https://www.vals.ai/benchmarks/terminal-bench-4-1",
+      "date": "12.12.2026",
+      "note": "$14.56/задача"
+    },
+    {
+      "model": "Kimi K3.1 Pro",
+      "benchmark": "vals-tb-4-1",
+      "value": "64.14",
+      "rank": 5,
+      "kind": "independent",
+      "source": "https://www.vals.ai/benchmarks/terminal-bench-4-1",
+      "date": "12.12.2026",
+      "note": "$4.57/задача"
+    },
+    {
+      "model": "Claude Opus 5.5",
+      "benchmark": "vals-tb-4-1",
+      "value": "62.12",
+      "rank": 8,
+      "kind": "independent",
+      "source": "https://www.vals.ai/benchmarks/terminal-bench-4-1",
+      "date": "12.12.2026",
+      "note": "$13.48/задача"
+    },
+    {
+      "model": "MiniMax M4",
+      "benchmark": "vals-tb-4-1",
+      "value": "44.95",
+      "rank": 30,
+      "kind": "independent",
+      "source": "https://www.vals.ai/benchmarks/terminal-bench-4-1",
+      "date": "12.12.2026",
+      "note": "значение подтверждено 15–17.12; ранг на странице плавает: #30 15.12 → #17 16.12 → #19 17.12 при том же значении"
+    },
+    {
+      "model": "MiniMax M4",
+      "benchmark": "vals-tb-4-0",
+      "value": "44.95",
+      "rank": 36,
+      "kind": "independent",
+      "source": "https://www.vals.ai/benchmarks/terminal-bench-4",
+      "date": "15.12.2026",
+      "note": "$3.65/задача; подтверждено 15–17.12"
+    },
+    {
+      "model": "MiniMax M4",
+      "benchmark": "vals-tb-4-1",
+      "value": "58.54",
+      "rank": 4,
+      "kind": "disputed",
+      "source": "https://www.vals.ai/models/minimax_MiniMax-M4",
+      "date": "03.12.2026",
+      "note": "отдельная запись страницы модели (4/25, $2.35/тест), таблицей 15.12 не подтверждена — разброс 58.54 против 44.95, не верить одному бенчу"
+    },
+    {
+      "model": "DeepSeek V4.1 Flash 1017",
+      "benchmark": "vals-tb-4-1",
+      "value": "30.30",
+      "rank": 27,
+      "kind": "independent",
+      "source": "https://www.vals.ai/benchmarks/terminal-bench-4-1",
+      "date": "12.12.2026",
+      "note": "замечено 16.12; ранг #27→#28 при том же значении; вендорские 39.2 не опора"
+    },
+    {
+      "model": "DeepSeek V4.1 Flash 1214",
+      "benchmark": "tbench-tb-4-1",
+      "value": "57.0",
+      "spread": "3.6",
+      "rank": 14,
+      "kind": "independent",
+      "priority": "primary",
+      "source": "https://www.tbench.ai/leaderboard",
+      "date": "14.12.2026",
+      "note": "первый независимый прогон (release date 14.12, замечено 17.12); $0.1k за прогон — дешевле всех записей топ-15, около 84% результата Astra 68.2 при ~6% стоимости"
+    },
+    {
+      "model": "DeepSeek V4.1 Flash 1214",
+      "benchmark": "tbench-tb-4-1",
+      "value": "61.1",
+      "kind": "vendor",
+      "priority": "secondary",
+      "source": "https://api-docs.deepseek.com/news/news261214",
+      "date": "14.12.2026",
+      "note": "вендорская цифра, +4.1 п.п. к независимым 57.0 — вторична"
+    }
+  ]
+}
