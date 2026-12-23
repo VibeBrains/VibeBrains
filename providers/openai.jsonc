@@ -1,13 +1,9 @@
 // OpenAI — включён; заработает, как только появится ключ (OPENAI_API_KEY в .vibe/.env
 // или поле в настройках; взять: platform.openai.com/api-keys).
 //
-// ЛОВУШКА ТАРИФА (поколение GPT-5.6): голый алиас "gpt-5.6" ведёт на флагманский тир Sol.
-// Для дешёвых маршрутов выбирайте полный id тира (gpt-5.6-terra / gpt-5.6-luna) — иначе
-// будете платить по флагманскому тарифу. Terra и Luna — кандидаты на рутину (коммиты,
-// переименования, короткие правки), Sol оставляйте на сложные задачи.
-// У GPT-6 имена значат другое: флагман — Astra, Sol — средний тир, Terra — вдвое дешевле Sol (с 6.1), Luna — самый дешёвый,
-// а голого алиаса "gpt-6" в документации вендора нет вовсе (developers.openai.com/api/docs/models,
-// сверено 23.09.2026).
+// ЛОВУШКА ТАРИФА (поколение GPT-6): флагман — Astra, Sol — средний тир, Terra — вдвое дешевле
+// Sol (с 6.1), Luna — самый дешёвый, а голого алиаса "gpt-6" в документации вендора нет вовсе
+// (developers.openai.com/api/docs/models, сверено 23.09.2026).
 //
 // GPT-6 И ИНСТРУМЕНТЫ — ЧЕРЕЗ RESPONSES. Вендор пишет прямо: «Chat Completions supports function
 // calling only with reasoning_effort set to none» (developers.openai.com/api/docs/models/gpt-6-sol и
@@ -52,16 +48,12 @@
       "models": {
         "fetch": true
 
-        // ── Кастомные записи тиров GPT-5.6 (характеристики из каталога VibeIDE) ──
-        // Раскомментируйте, чтобы зафиксировать тиры с декларациями: все три —
-        // контекст 1 050 000, максимальный выход 128 000, vision. Каталог /models
-        // отдаёт те же id без характеристик — кастомная запись сильнее по совпавшему id.
+        // ── Кастомные записи GPT-5.6 Luna и GPT-6 (характеристики из каталога VibeIDE) ──
+        // Раскомментируйте, чтобы зафиксировать модель с декларациями: контекст 1 050 000,
+        // максимальный выход 128 000, vision. Каталог /models отдаёт те же id без
+        // характеристик — кастомная запись сильнее по совпавшему id.
         // "static": [
-        //   { "id": "gpt-5.6-terra", "name": "GPT-5.6 Terra (рутина)", "default": true, "pinned": true,
-        //     "contextWindow": 1050000, "maxOutputTokens": 128000, "vision": true },
         //   { "id": "gpt-5.6-luna", "name": "GPT-5.6 Luna (самый дешёвый)", "pinned": true,
-        //     "contextWindow": 1050000, "maxOutputTokens": 128000, "vision": true },
-        //   { "id": "gpt-5.6-sol", "name": "GPT-5.6 Sol (флагман)",
         //     "contextWindow": 1050000, "maxOutputTokens": 128000, "vision": true },
         //   // GPT-6 Astra (анонс 03.09.2026, developers.openai.com/api/docs/models/gpt-6-astra):
         //   // контекст 1 050 000, выход 128 000, $10 / $50 за 1M, чтение кэша $1.
