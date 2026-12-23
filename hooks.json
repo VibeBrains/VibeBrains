@@ -66,7 +66,9 @@
       "active": false
     },
     // turnEnd срабатывает в конце хода; изменённые файлы приходят в stdin-JSON (changedFiles).
-    { "event": "turnEnd", "command": "npm test --silent", "timeoutMs": 300000, "label": "тесты в конце хода", "active": false },
+    // Для моделей со склонностью к reward hacking (MiniMax M4, по сводке 17.12.2026) это независимая
+    // перекрёстная проверка результата: вердикт выносит команда проекта, а не самооценка модели.
+    { "event": "turnEnd", "command": "npm test --silent", "timeoutMs": 300000, "label": "перекрёстная проверка результата в конце хода", "active": false },
     // pipelineStepEnd — гейт приёмки между шагами пайплайна (каскад «дешёвая модель, потом
     // дорогая»). В stdin-JSON приходят pipeline, step, role, model и answer — ответ шага,
     // обрезанный. Код выхода 0 = «черновик принят», и шаги с "escalation": true пропускаются;

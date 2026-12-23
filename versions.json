@@ -101,8 +101,8 @@
       ]
     },
     "hooks.json": {
-      "version": 4,
-      "sha256": "3ada45347ef8f6ea069456ac7392d04101c97944e9fbe72458913369c8184c7a",
+      "version": 5,
+      "sha256": "1f0f82acc249f3e4d93cbdd95dad3f5ddd0e78876ff7d15e6a7c454807d8a551",
       "history": [
         "974f1918da89ad9caad0dbf05b0db41ea9f9be7ec106aec8720e98ef03592794",
         "71156e0a6dd69a235f661d69dbc18d30202c2092e421141315b83a23ff7597bb",
@@ -262,8 +262,8 @@
       ]
     },
     "providers/anthropic.jsonc": {
-      "version": 15,
-      "sha256": "857fdcf860622058a1b76627228e093ecd40f2cf64cf8c034d4f0c1ac24021db",
+      "version": 16,
+      "sha256": "0d744a45568beb4bb24a741ebb1b4798fa0754a234e2d403aae155299d8b1eef",
       "history": [
         "883a6a74be21d18e6f3370cb6bf450ca8fbf33d8dc7dc529396d7ba9e25af99e",
         "c0a9d852165de91b3e5d162ad86434556e291c84fa1988ff6a756e04e0acb5f3",
@@ -277,7 +277,8 @@
         "1228fd473b1ab35c0882a412512720303b66f3850e601610bd741bb740b28c18",
         "e821835f645c29ac6cdba3c5c3b297ca1871d19ea1fcdac96a7ff37ac9876319",
         "0dbadaa725af7f3eb7ee5d123f87da6b445647c6ba914d94366f9babd35534b4",
-        "f4bfbfef200821799f05378d8feee26da0627fd959226c828b55f1483dac593c"
+        "f4bfbfef200821799f05378d8feee26da0627fd959226c828b55f1483dac593c",
+        "857fdcf860622058a1b76627228e093ecd40f2cf64cf8c034d4f0c1ac24021db"
       ]
     },
     "providers/arbr.jsonc": {
@@ -335,14 +336,15 @@
       "history": []
     },
     "providers/google-gemini.jsonc": {
-      "version": 6,
-      "sha256": "6ba5791ee14c4464aa1da213f028cd813e0ffa950101e2bf28fd962ad0daa155",
+      "version": 7,
+      "sha256": "608e757c6db7ee33315cfabc2455cc6a0655d76c0ed74d7019e3c4e6d2d0e60e",
       "history": [
         "e99fdc24d0a41d56cc63f993b42e074c72d2bace7037dcfb6a272ad8b745b782",
         "942d775b4b4e4b906e41f956e2f59fe6b822f16b4c7f8defe40164f931961dbc",
         "ff3c7e518dc64314ed8e1bedf11497e78356b1ea3975929f1b41f2bb3a4cd731",
         "ecde0ff1ed000bdb11ba7fb4cbdcb1212e97beb57d0cd7e8be08fbcd11ca0300",
-        "f68369736b12fd96f67828a9c98721d8286fcc6a714c10ff511b65fff41f9a7a"
+        "f68369736b12fd96f67828a9c98721d8286fcc6a714c10ff511b65fff41f9a7a",
+        "6ba5791ee14c4464aa1da213f028cd813e0ffa950101e2bf28fd962ad0daa155"
       ]
     },
     "providers/google-vertex.jsonc": {
@@ -363,8 +365,8 @@
       ]
     },
     "providers/kimi.jsonc": {
-      "version": 17,
-      "sha256": "3befab2b911cfffa63d82918168d78789f2a953b6cb4529476c2b08deefd6762",
+      "version": 18,
+      "sha256": "417898cd884e1dd7b6ba8809447eb1fc918884ee6cee5c6a21693b2e78e19951",
       "history": [
         "da4da08f31e5ee5fce31b3fb4ec0810fcbf86abee42db5af93bbf1e11d825bd6",
         "e4658822d56641836bcb0cd9ec2a55304a49ae804981a4970fd044af6f8e833e",
@@ -380,7 +382,8 @@
         "6f52a3f13782c41ce5ae9e238941b6bf2fe0d0f81b3f6795bd47f5a53c6c3ec5",
         "4e8ab23142998ea0bea7f3a525096a7655d77c1da918e641e8c50c6d36722cce",
         "7e0a35ec489f37aad25ef4fca69f7570dd2372298beeb84f20b50d3fb727cc0f",
-        "8620f22a9ebbe1c14fc10bfccfb36223e588ebbf04699e31ac5e42df762b29dd"
+        "8620f22a9ebbe1c14fc10bfccfb36223e588ebbf04699e31ac5e42df762b29dd",
+        "3befab2b911cfffa63d82918168d78789f2a953b6cb4529476c2b08deefd6762"
       ]
     },
     "providers/meta-muse.jsonc": {
@@ -393,8 +396,8 @@
       ]
     },
     "providers/minimax.jsonc": {
-      "version": 19,
-      "sha256": "38fa94cc4991d4edd2438bef5c13f695164e3b6897431789f67e903bc8891580",
+      "version": 20,
+      "sha256": "97fbfdcf0a87251105ffe5e46c8bc7792b239ddecf95933468e0b969c4f3d19d",
       "history": [
         "e60b792d17c7e3267a312ad58246bd1989de33a05de1238b36afae6659406cdd",
         "180a5aa87457282f01c1dbf2b4859bfb8d75c5bc157b61e9f8aec874a3bc0cd0",
@@ -417,9 +420,11 @@
       ]
     },
     "providers/mistral.jsonc": {
-      "version": 1,
-      "sha256": "b8bba6474cd012b1a268a9b7be61dd15ec7a69f3cc22c098b3eb1a24a53e49f9",
-      "history": []
+      "version": 2,
+      "sha256": "ea46aa95b64111d94e19dbc191ee445ab6155296f4481ca3bf13a2d0f38fcc77",
+      "history": [
+        "b8bba6474cd012b1a268a9b7be61dd15ec7a69f3cc22c098b3eb1a24a53e49f9"
+      ]
     },
     "providers/muse-glimmer-local.jsonc": {
       "version": 4,
@@ -430,16 +435,17 @@
       ]
     },
     "providers/ollama.jsonc": {
-      "version": 4,
-      "sha256": "b8c9bd7f5c66fe39ac57d3021d1cfae1c4ed36dbc45fcfe3a6a73ab2f50c624a",
+      "version": 5,
+      "sha256": "8e2e72324725baab258abeea43c9aad34b1a63198de4d3cfc018f73041a0963f",
       "history": [
         "5bc01d8c617cab09d6c85557f4d4d3b6fc82af6d105c0d89fc0c9e9144c93ce4",
-        "362cc13d9df9098daae94a5165fa75108415224b62bfc24ed1fcc87a2c77bb26"
+        "362cc13d9df9098daae94a5165fa75108415224b62bfc24ed1fcc87a2c77bb26",
+        "b8c9bd7f5c66fe39ac57d3021d1cfae1c4ed36dbc45fcfe3a6a73ab2f50c624a"
       ]
     },
     "providers/openai.jsonc": {
-      "version": 16,
-      "sha256": "27ca33387d85ebb73ac0daed884f5a25fcd4d20abf9768b8b439d211136c47c7",
+      "version": 17,
+      "sha256": "edb2fbef73cb4a1540441f67eacfef08a490c49a026b09106fe7783fc3766dce",
       "history": [
         "1957032a3a7879d5dbf0d35a26d8faf0b08136e878ec0a7009ff24f8ded4e0a5",
         "1cb8fb2d30905cd9bcb67a3efc1208b02ccaeb1f771a7d0086afb4f226f3f10c",
@@ -527,8 +533,8 @@
       ]
     },
     "providers/zai.jsonc": {
-      "version": 14,
-      "sha256": "efc638bdce23c90a15a313bf03b6e43725f0f5c88ea2f467ac256ceda21deab5",
+      "version": 15,
+      "sha256": "af8314c8d9a504fc013f50f255022b8a23af4129c0f6b994d31132a95352cc23",
       "history": [
         "bc0e1025aa398b0d162764ac7e03f4a097b9b76da5ac904d92f537c782b913ef",
         "33c1f61375f204285975d9a05b8b6e17a9adfe23a7f6a39b5665de7c0b9fe6fa",
@@ -541,7 +547,8 @@
         "e8d837fdef40571bc56bbe231e4bb2e933642e33fb546a046394a9bee40c4238",
         "4ab1ac8a997cb028d6db9265340db4a3738b4f65476ba3cfdd3a15e3c4e30bfe",
         "61219054ccfc87fccf9495d6d673c3a01af5654705b45b9a804d91da7319130b",
-        "1b86b265ac3a2e2c3cf2d46501f82ad0cdfdf81bb607e98438db57862cdb1393"
+        "1b86b265ac3a2e2c3cf2d46501f82ad0cdfdf81bb607e98438db57862cdb1393",
+        "efc638bdce23c90a15a313bf03b6e43725f0f5c88ea2f467ac256ceda21deab5"
       ]
     },
     "requests.http": {
@@ -562,6 +569,12 @@
     "rules/adversarial-verification.mdc": {
       "version": 1,
       "sha256": "51c0a93676ff1ffd6292ae43d72cad3dac8d6df45362ca535332eae3d4bdd581",
+      "history": [],
+      "vibeVersion": "1.0.0"
+    },
+    "rules/agent-discipline.mdc": {
+      "version": 1,
+      "sha256": "5714d1a1ff472eb5cc20d1637ce245fb2a8b89b10f94501118e3bc5ccf593608",
       "history": [],
       "vibeVersion": "1.0.0"
     },
@@ -842,8 +855,8 @@
       "history": []
     },
     "skills/brigadier/SKILL.md": {
-      "version": 10,
-      "sha256": "b232e14160b5e6b8320c586f63e57947d95c5e82a04c6e776b68852fd33307d7",
+      "version": 11,
+      "sha256": "21959364fd5e9b410c4c086951ab302309c0bfd029ce30ae600070220fd50768",
       "history": [
         "0b9b4d3c24c8c1a68fe10d60dce64353a00dfcbe4506a37f0d2ecc6898578e9d",
         "341160d2a78b4351f5105c76cd9619db7f37a32c458015b4399870703eeead3a",
@@ -853,9 +866,10 @@
         "35446f24feaf2e6aa92aef1dc46059037be6aeecfed6a8cb01da184686fef0da",
         "ca253a644836eb8be0e0cf92c002f793ff7cb5f3c1061b7810c109414f6e95f7",
         "1c25d6319f09c37f693108d619eef45a922167e957c708f2498b7879b5337816",
-        "1f8d3dde96fd62c5bf920d847784778b623cb1147b4c49c210d849dee16b1f22"
+        "1f8d3dde96fd62c5bf920d847784778b623cb1147b4c49c210d849dee16b1f22",
+        "b232e14160b5e6b8320c586f63e57947d95c5e82a04c6e776b68852fd33307d7"
       ],
-      "vibeVersion": "1.3.1"
+      "vibeVersion": "1.3.2"
     },
     "skills/brigadier/evals/evals.json": {
       "version": 1,
@@ -870,8 +884,8 @@
       ]
     },
     "skills/brigadier/worker/README.md": {
-      "version": 9,
-      "sha256": "96b565dc20a05b75c28a61b22149052c01d7eabe6ff7fe55034428dd0ca4e5bb",
+      "version": 10,
+      "sha256": "af96a6cd673073cc7a1450c227986cb9bf400e4351c2e9ae6b1311dd215bfa5c",
       "history": [
         "82f00708c56dbe503230c840e1effdffb01d7c2845f83b106c17bb231f4e0146",
         "a56241a1c84fe7509bcba6c6947dc20a30d98b704b67f21f18ffa18ed379974d",
@@ -880,7 +894,8 @@
         "7cff73147f933d75155adb41e1e67e8fb4dee796ec4eb42f08cead83f95641c0",
         "0393817e2f35fd70694f56ac1e1e9ff12f178b9a406bb386b7c3bafb706b86e9",
         "c6376a19689d34360940581bb8dc6d128ab820c836bc74fcbef4b779f1777879",
-        "464c8b0da05cee05cbb9efdb4c3dff1dfda31cc5ea79e62977fd236ea898e98a"
+        "464c8b0da05cee05cbb9efdb4c3dff1dfda31cc5ea79e62977fd236ea898e98a",
+        "96b565dc20a05b75c28a61b22149052c01d7eabe6ff7fe55034428dd0ca4e5bb"
       ]
     },
     "skills/brigadier/worker/providers/deepseek.json": {
@@ -905,8 +920,8 @@
       ]
     },
     "skills/brigadier/worker/worker.sh": {
-      "version": 9,
-      "sha256": "b0adee4b4912e450ffc6d065a0615a5a2e2a1136e51c156360d73e653fc584c7",
+      "version": 10,
+      "sha256": "48837bdbbd285de993ec76ebe17395e3fc739c9c58be7f9f2a2d6617518e8e49",
       "history": [
         "10f0ca3dfb911c8cb75bf3f5c18a1d5580f48aefbac52e9e8da2495db35a1fd5",
         "f08da0eee72ae47551fd1574d07366ede6f532b7e4edf100a310350bdf2f6805",
@@ -915,7 +930,8 @@
         "95416460ec0e4bb00a4cea270c885454cf039d1c205230ad2e5e500be5d71730",
         "942929691f15935cd6826fcd2a27c813a9d4384af5385ed7c8b0802498451ca5",
         "4a36e19efc464694d555879e34c70055888b4a28cd03800efa7af25765fb73be",
-        "a4d7485e9fa8379184c1665a44081e4f44b138f40d5332ca5e4ea26e4f07a7f6"
+        "a4d7485e9fa8379184c1665a44081e4f44b138f40d5332ca5e4ea26e4f07a7f6",
+        "b0adee4b4912e450ffc6d065a0615a5a2e2a1136e51c156360d73e653fc584c7"
       ]
     },
     "skills/codebase-design/DEEPENING.md": {
