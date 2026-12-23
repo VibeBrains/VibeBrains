@@ -97,7 +97,20 @@
         //   // открывает строка "reasoning": без неё ползунок шлёт low / medium / high.
         //   { "id": "claude-fable-5-2", "name": "Claude Fable 5.2", "contextWindow": 1000000,
         //     "reasoning": { "effort": ["low", "medium", "high", "xhigh", "max"] },
-        //     "cost": { "input": 8, "output": 40, "currency": "USD" } }
+        //     "cost": { "input": 8, "output": 40, "currency": "USD" } },
+        //   // Claude Opus 5.6 и Sonnet 5.6 (выпуск 21.12.2026; по сводке 22.12.2026, 23.12.2026):
+        //   // $4/$20 и $2/$10 — цены не изменились; данные о кэше и fast-режиме сводка не называет,
+        //   // поэтому cacheRead/cacheWrite не задаём, чтобы не выдумывать. Уровни усилия Medium / High / Max;
+        //   // умолчание в профиле — high по соглашению. Температуру и topP у 5.6 не проверяли, прогон
+        //   // 5.6 против 5.5 не делался (ключа Anthropic нет, живьём не проверено).
+        //   // Бенчмарки по сводке 23.12.2026: Opus tbench TB 4.1 70.3 ± 2.3, Vals TB 4.1 67.17 ± 5.26;
+        //   // Sonnet tbench TB 4.1 69.4 ± 2.7, Vals TB 4.1 62.63.
+        //   { "id": "claude-opus-5-6", "name": "Claude Opus 5.6",
+        //     "reasoning": { "effort": ["medium", "high", "max"] },
+        //     "cost": { "input": 4, "output": 20, "currency": "USD" } },
+        //   { "id": "claude-sonnet-5-6", "name": "Claude Sonnet 5.6",
+        //     "reasoning": { "effort": ["medium", "high", "max"] },
+        //     "cost": { "input": 2, "output": 10, "currency": "USD" } }
         // ]
       }
     }

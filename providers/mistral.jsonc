@@ -23,7 +23,35 @@
       "apiKeyUrl": "https://console.mistral.ai/api-keys",
       "order": 36,
       "models": {
-        "fetch": true
+        "fetch": true,
+        "static": [
+          // Mistral 5 Flash (preview 17.12.2026; по сводке 18.12.2026, 19.12.2026, 23.12.2026): 422.1B total /
+          // 24.1B active, 1M контекст, 256K выход, вход text+image, $0.21/$0.60, чтение кэша $0.025.
+          // TB 4.1: 47 (aireleasetracker) против 44.4 (marktechpost) — конфликт вторичных прогонов AA;
+          // в tbench/Vals записи нет. Streaming и tool-calling живьём не проверялись — ключа Mistral нет.
+          // Кандидат в дешёвые исполнители, не для важных задач до независимого подтверждения.
+          {
+            "id": "mistral-5-flash",
+            "name": "Mistral 5 Flash (preview)",
+            "contextWindow": 1000000,
+            "maxOutputTokens": 256000,
+            "vision": true,
+            "cost": { "input": 0.21, "output": 0.60, "cacheRead": 0.025, "currency": "USD" },
+            "costNote": "по сводке 18.12.2026, 19.12.2026, 23.12.2026; TB 4.1 47 vs 44.4 (вторичные AA); streaming/tool-calling не проверялись"
+          },
+          {
+            // Mistral 5 Nano (спеки раскрыты 18.12.2026; по сводке 19.12.2026, 23.12.2026): 95.2B total /
+            // 6.7B active, 1M контекст, вход text+image, $0.105/$0.30, чтение кэша $0.0125 — половина Flash.
+            // Три уровня усилия low / high (умолчание) / max. В Ollama не добавляем: одна H100/H200.
+            "id": "mistral-5-nano",
+            "name": "Mistral 5 Nano (preview)",
+            "contextWindow": 1000000,
+            "vision": true,
+            "reasoning": { "canTurnOff": false, "effort": ["low", "high", "max"] },
+            "cost": { "input": 0.105, "output": 0.30, "cacheRead": 0.0125, "currency": "USD" },
+            "costNote": "по сводке 19.12.2026, 23.12.2026; streaming/tool-calling не проверялись"
+          }
+        ]
       }
     }
   ]

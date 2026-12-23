@@ -38,35 +38,39 @@
             // Цена «после» объявлена вместе с датой — записываем обе, чтобы предупреждение
             // называло не только «срок вышел», но и во сколько раз станет дороже.
             "costAfter": { "input": 1.50, "output": 7.50 },
-            "costNote": "вводная цена, blog.google «Gemini 3.8 Flash» 02.09.2026"
+            "costNote": "вводная цена, blog.google «Gemini 3.8 Flash» 02.09.2026; с 12.01.2027 запись кэша 1.25× входа (по сводке 12.12.2026, 23.12.2026)"
           },
+          // Gemini 4 Argon снят с выбора 15.12.2026: запросы обслуживает Carbon (по сводке 12.12.2026, 15.12.2026).
+          // Запись убрана из static; профиль Argon в modelCapabilities остаётся с deprecation и заменой.
           {
-            // Gemini 4 Argon — GA с 13.10.2026 (ai.google.dev/gemini-api/docs/changelog, сверено 21.10.2026).
-            // Цена вводная до 30.11.2026 включительно, с 01.12.2026 вдвое выше (ai.google.dev/gemini-api/docs/pricing,
-            // сверено 21.10.2026; стандартный тариф, мышление считается в выходные токены).
-            // Окно контекста и поддержка картинок на странице цен не названы — поля не заданы, чтобы не выдумывать:
-            // с каталогом вендора (fetch: true) их подставит ответ models.list.
-            "id": "gemini-4-argon",
-            "name": "Gemini 4 Argon",
-            "cost": { "input": 2.00, "output": 10.00 },
-            "costValidUntil": "2026-11-30T23:59:59Z",
-            "costAfter": { "input": 4.00, "output": 20.00 },
-            "costNote": "вводная цена до 30.11.2026, ai.google.dev pricing 21.10.2026"
+            // Gemini Helium — GA 18.12.2026, наследник Hydrogen (по сводке 19.12.2026, 22.12.2026, 23.12.2026):
+            // окно 1M, вход text/image/audio/video, пять уровней мышления minimal / low / medium / high (умолчание) / xhigh.
+            // AUTO-режим видео и PDF page_image — особенности Helium, см. правило gemini-helium в resources/model-quirks.json.
+            // Цена $1.50/$7.50 — вторичные источники (ToolColumn/aiweekly; OpenRouter batch 0.75/3.75 согласуется),
+            // вендорская страница цен не открыта. С 12.01.2027 запись кэша 1.25× входа = $1.875 (сводка 12.12.2026, 23.12.2026).
+            "id": "gemini-helium",
+            "name": "Gemini Helium",
+            "contextWindow": 1048576,
+            "vision": true,
+            "cost": { "input": 1.50, "output": 7.50 },
+            "costValidUntil": "2027-01-11T23:59:59Z",
+            "costAfter": { "input": 1.50, "output": 7.50, "cacheWrite": 1.875 },
+            "reasoning": { "effort": ["minimal", "low", "medium", "high", "xhigh"] },
+            "costNote": "цена по сводке 19.12.2026; с 12.01.2027 запись кэша 1.25× входа (по сводке 12.12.2026, 23.12.2026)"
           },
           {
             // Gemini 4 Carbon: окно 1M, мышление тарифицируется как выход (уровни low / medium / high).
-            // Цена вводная до 30.11.2026 включительно, с 01.12.2026 вдвое выше.
+            // С 01.12.2026 цена $4/$20; с 12.01.2027 запись кэша 1.25× входа = $5.00 (по сводке 12.12.2026, 23.12.2026).
             // Источник: docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/4-carbon
-            // (сводка 20.11.2026, живой пробой не проверено). Вводные цифры совпадают с 4 Argon выше —
-            // это разные модели, а не дубль записи.
+            // (сводка 20.11.2026, 22.12.2026, 23.12.2026, живой пробой не проверено).
             "id": "gemini-4-carbon",
             "name": "Gemini 4 Carbon",
             "contextWindow": 1000000,
-            "cost": { "input": 2.00, "output": 10.00 },
-            "costValidUntil": "2026-11-30T23:59:59Z",
-            "costAfter": { "input": 4.00, "output": 20.00 },
+            "cost": { "input": 4.00, "output": 20.00 },
+            "costValidUntil": "2027-01-11T23:59:59Z",
+            "costAfter": { "input": 4.00, "output": 20.00, "cacheWrite": 5.00 },
             "reasoning": { "effort": ["low", "medium", "high"] },
-            "costNote": "вводная цена до 30.11.2026, docs.cloud.google.com …/gemini/4-carbon"
+            "costNote": "docs.cloud.google.com …/gemini/4-carbon; с 12.01.2027 запись кэша 1.25× входа (по сводке 12.12.2026, 23.12.2026)"
           }
         ]
       }
