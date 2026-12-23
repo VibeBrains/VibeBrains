@@ -8,8 +8,8 @@
       "history": []
     },
     "README.md": {
-      "version": 20,
-      "sha256": "95bb6b0524ed7b323b0afec6e813b611ddbf79992449d8752df256c9a66c1cc6",
+      "version": 21,
+      "sha256": "a8a5f56835be2bfe9967c3fbf517f398a595e55122e6ac86eb64fefc4823875f",
       "history": [
         "66163d07e6be83fddbe2dc4d8ffada1e0b59fe7b9b06481a86c61ab941885aaa",
         "f49d00e81147a9fa5015cb04e9be29df8169833262ba28264d921219dfcd2dbb",
@@ -29,12 +29,13 @@
         "e31827b2d815681bb997e6858dd34b892a70957d8974eec004d262926073ca92",
         "7d251b202708204ddd67bdf6bdc134659d58e3bf5da6d4adb2789106fef3ba41",
         "d4180c72b966f8c9bec5dfb002e0790bc59777c7866517f5b40e8de9ee00c029",
-        "d236b9fc317ac310cc2aa5b9773dd76f77c98d25aad9f5b7bd31ffca64c9a557"
+        "d236b9fc317ac310cc2aa5b9773dd76f77c98d25aad9f5b7bd31ffca64c9a557",
+        "95bb6b0524ed7b323b0afec6e813b611ddbf79992449d8752df256c9a66c1cc6"
       ]
     },
     "agents.json": {
-      "version": 10,
-      "sha256": "f131f81aead1a1aa381050898d8ccd37952b8687334988ecf7644a30a5bf3876",
+      "version": 11,
+      "sha256": "44fba9d9a8881bab3473080079c63a8ca364da0ff9ef83f424baeb07e427232e",
       "history": [
         "1c6e83b9e740a8a43075aa37469a34ee2fa44a62e9d0d1e20e44a3ac0b6b49bd",
         "5cc34476872d4b8a201cf804df1553f9b2040ab393f05d0b09f1de5db6d4ae36",
@@ -44,7 +45,8 @@
         "2a339f7907eede7880c1637963842ac0882fb0864b0dcf7705a19636710008ce",
         "6ffe664001ca08097326228646510b07cdfee72478389bc5256f4768acbc5773",
         "cb1c6f53f332419893b58bad1d78bb73586c4cdd197efcb21c5363525cce57c1",
-        "8c2b20e81540c57bb15244ef5e69a1d2a91e43fcb802d73596c75a31f944bbaa"
+        "8c2b20e81540c57bb15244ef5e69a1d2a91e43fcb802d73596c75a31f944bbaa",
+        "f131f81aead1a1aa381050898d8ccd37952b8687334988ecf7644a30a5bf3876"
       ]
     },
     "checkpointSpec.md": {
@@ -101,13 +103,14 @@
       ]
     },
     "hooks.json": {
-      "version": 5,
-      "sha256": "1f0f82acc249f3e4d93cbdd95dad3f5ddd0e78876ff7d15e6a7c454807d8a551",
+      "version": 6,
+      "sha256": "3085edaae99e798ad4b3b2f6f09d9524f485dbf966f2288caf77cb5e537c5c56",
       "history": [
         "974f1918da89ad9caad0dbf05b0db41ea9f9be7ec106aec8720e98ef03592794",
         "71156e0a6dd69a235f661d69dbc18d30202c2092e421141315b83a23ff7597bb",
         "3ada45347ef8f6ea069456ac7392d04101c97944e9fbe72458913369c8184c7a",
-        "c127af783beb90d374ed478fe2b0dde7649f68c56caa0dcc8e38f2a65fed2675"
+        "c127af783beb90d374ed478fe2b0dde7649f68c56caa0dcc8e38f2a65fed2675",
+        "1f0f82acc249f3e4d93cbdd95dad3f5ddd0e78876ff7d15e6a7c454807d8a551"
       ]
     },
     "http-client.env.json": {
@@ -336,15 +339,16 @@
       "history": []
     },
     "providers/google-gemini.jsonc": {
-      "version": 7,
-      "sha256": "608e757c6db7ee33315cfabc2455cc6a0655d76c0ed74d7019e3c4e6d2d0e60e",
+      "version": 8,
+      "sha256": "6847904ed33b8999d1abdcb746ed2267af0a7021bafa5d71b8326e813d4d441a",
       "history": [
         "e99fdc24d0a41d56cc63f993b42e074c72d2bace7037dcfb6a272ad8b745b782",
         "942d775b4b4e4b906e41f956e2f59fe6b822f16b4c7f8defe40164f931961dbc",
         "ff3c7e518dc64314ed8e1bedf11497e78356b1ea3975929f1b41f2bb3a4cd731",
         "ecde0ff1ed000bdb11ba7fb4cbdcb1212e97beb57d0cd7e8be08fbcd11ca0300",
         "f68369736b12fd96f67828a9c98721d8286fcc6a714c10ff511b65fff41f9a7a",
-        "6ba5791ee14c4464aa1da213f028cd813e0ffa950101e2bf28fd962ad0daa155"
+        "6ba5791ee14c4464aa1da213f028cd813e0ffa950101e2bf28fd962ad0daa155",
+        "608e757c6db7ee33315cfabc2455cc6a0655d76c0ed74d7019e3c4e6d2d0e60e"
       ]
     },
     "providers/google-vertex.jsonc": {
@@ -1216,6 +1220,17 @@
         "56f4a1d6da07f8b2a27e4b99f7c6bd3c63b6ca916a300549b5aa3aadf76760cc"
       ],
       "vibeVersion": "1.0.0"
+    },
+    "skills/pqc-migration/SKILL.md": {
+      "version": 1,
+      "sha256": "797b5a2c603e4109aac8350b90cda9e17512e3eeb2be7564cdec51f13226b9a6",
+      "history": [],
+      "vibeVersion": "1.0.0"
+    },
+    "skills/pqc-migration/evals/evals.json": {
+      "version": 1,
+      "sha256": "4851d6b7a042ac22d327c3e28c5f9f025815a1bcf46e80121f0bde5561970a40",
+      "history": []
     },
     "skills/release-flow/SKILL.md": {
       "version": 4,

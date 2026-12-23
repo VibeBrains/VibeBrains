@@ -17,6 +17,15 @@
       "apiKeyRef": "google-gemini",
       "apiKeyEnv": "GEMINI_API_KEY",
       "order": 40,
+      // Бинарный классификатор «опасно? да/нет» для хуков вида gemini-decision: Gemini Decision 2
+      // на Decisions API v1beta, выпущен 15.12.2026 (changelog 16.12; по сводке 17.12.2026).
+      // Модель отвечает yes/no-вероятностями с нулевым числом выходных токенов; цены не раскрыты.
+      // Точный адрес запроса в сводке не назван, поэтому url здесь не выдуман — задайте его в своём
+      // providers.json: {"id":"google-gemini","decisions":{"url":"https://…/{model}"}}. До этого
+      // хук gemini-decision считается недоступным и не блокирует.
+      "decisions": {
+        "model": "gemini-decision-2"
+      },
       "models": {
         // Каталог у вендора есть — список моделей приезжает сам.
         "fetch": true,
