@@ -542,8 +542,8 @@
       ]
     },
     "providers/zai.jsonc": {
-      "version": 15,
-      "sha256": "9e33319ac8728cd45a6304e63cddc8e94635910e9824103a3366b2cbd4dd20d7",
+      "version": 16,
+      "sha256": "e27a263117844e09e9587a6c324254fca99dd1743c90264af49b5c109a7c82a2",
       "history": [
         "bc0e1025aa398b0d162764ac7e03f4a097b9b76da5ac904d92f537c782b913ef",
         "33c1f61375f204285975d9a05b8b6e17a9adfe23a7f6a39b5665de7c0b9fe6fa",
@@ -557,7 +557,8 @@
         "4ab1ac8a997cb028d6db9265340db4a3738b4f65476ba3cfdd3a15e3c4e30bfe",
         "61219054ccfc87fccf9495d6d673c3a01af5654705b45b9a804d91da7319130b",
         "1b86b265ac3a2e2c3cf2d46501f82ad0cdfdf81bb607e98438db57862cdb1393",
-        "efc638bdce23c90a15a313bf03b6e43725f0f5c88ea2f467ac256ceda21deab5"
+        "efc638bdce23c90a15a313bf03b6e43725f0f5c88ea2f467ac256ceda21deab5",
+        "9e33319ac8728cd45a6304e63cddc8e94635910e9824103a3366b2cbd4dd20d7"
       ]
     },
     "requests.http": {
