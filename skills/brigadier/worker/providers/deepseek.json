@@ -38,5 +38,7 @@
   },
   "pricesNote": "USD за 1M токенов, пиковый тариф: считаем по верхней оценке; непиковый вдвое дешевле (все часы, кроме 01-04 и 06-10 UTC в будни); Search и Fetch — $0.75 за 1000 запросов с 01.11.2026, исполнителю они закрыты",
   "pricesSource": "https://api-docs.deepseek.com/quick_start/pricing/",
-  "pricesCheckedAt": "2026-11-03"
+  "pricesCheckedAt": "2026-12-13",
+  "logFile": "/Volumes/Storage/Caches/brigadier/runs.jsonl",
+  "worktreesDir": "/Volumes/Storage/Caches/brigadier/worktrees"
 }

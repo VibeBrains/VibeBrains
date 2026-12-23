@@ -80,6 +80,16 @@
             "costAfter": { "input": 4.00, "output": 20.00, "cacheWrite": 5.00 },
             "reasoning": { "effort": ["low", "medium", "high"] },
             "costNote": "docs.cloud.google.com …/gemini/4-carbon; с 12.01.2027 запись кэша 1.25× входа (по сводке 12.12.2026, 23.12.2026)"
+          },
+          {
+            // Источник вторичный: apidog.com/blog/gemini-4-neon-benchmarks/ в сводке 23.11.2026.
+            // Страница вендора и живой запрос не проверены. Цена USD за 1M токенов.
+            "id": "gemini-4-neon",
+            "name": "Gemini 4 Neon",
+            "contextWindow": 1000000,
+            "vision": true,
+            "reasoning": { "effort": ["low", "medium", "high", "xhigh"] },
+            "cost": { "input": 3.00, "output": 15.00, "cacheRead": 0.15 }
           }
         ]
       }

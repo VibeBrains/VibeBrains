@@ -2,8 +2,9 @@
 # Очередь на тяжёлое для всех агентов машины: один слот, память проверяется перед стартом
 # Тяжёлое — сборки docker, нейросети, release-сборки, e2e с браузером, стенды, прогоны видео
 #
-# heavy run [--mem ГБ] [--name "проект: что"] -- команда …   ждёт слот и память, потом запускает
-# heavy status                                               кто держит слот и кто в очереди
+# Команды:
+#   heavy run [--mem ГБ] [--name "проект: что"] -- команда … — дождаться слота и памяти, потом запустить
+#   heavy status — кто держит слот и кто в очереди
 #
 # Слот и очередь — файлы в $HEAVY_DIR, запись одного агента не мешает другим
 # Слот умершего процесса освобождается сам: проверка по pid при каждом обращении
@@ -36,6 +37,25 @@ LOCK="$HEAVY_DIR/.lock"
 mkdir -p "$SLOTS" "$QUEUE"
 
 die() { echo "heavy: $*" >&2; exit 2; }
+
+# Справка — шапка файла: строки с # от второй до первой строки без #
+print_header() {
+  awk 'NR > 1 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
+}
+
+# Подвал одинаков у всех инструментов навыка; в шапку не входит, чтобы не повторяться
+show_help() {
+  print_header
+  printf '\n'
+  cat <<'EOF'
+Соседние инструменты навыка:
+  worker.sh      — исполнитель через claude -p на стороне провайдера: check, run, gates, merge, set-key, import-key, watch
+  kimi_worker.py — исполнитель без Claude Code: прямой API DeepSeek (check, run --mode read|write)
+  heavy          — очередь на тяжёлое: одна задача за раз (run, status)
+  zcode_key.sh   — свой ключ DeepSeek для сессий ZCode на заданных моделях (set, check, current, remove, hook)
+  worker.ps1     — то же, что worker.sh, для Windows
+EOF
+}
 
 # Доступная память в ГБ
 # macOS — свободные, неактивные и спекулятивные страницы, Linux — MemAvailable
@@ -72,13 +92,30 @@ unlock() { rmdir "$LOCK" 2>/dev/null || true; }
 
 field() { sed -n "s/^$2=//p" "$1" | head -1; }
 
+# pid записи берётся из имени файла: у слота имя и есть pid, у задания pid — хвост после «-»
+# Содержимое не читается: сорванное чтение давало пустой pid, и запись живого процесса удалялась
+record_pid() {
+  local base="${1##*/}"
+  base="${base##*-}"
+  echo "${base#"${base%%[!0]*}"}"
+}
+
 # Убрать записи процессов, которых уже нет
 reap() {
   local f
   for f in "$SLOTS"/* "$QUEUE"/*; do
     [ -f "$f" ] || continue
-    kill -0 "$(field "$f" pid)" 2>/dev/null || rm -f "$f"
+    kill -0 "$(record_pid "$f")" 2>/dev/null || rm -f "$f"
   done
+}
+
+# Запись задания или слота собирается из полей процесса целиком, а не правкой файла
+# Файл могли удалить, и правка оставляла обрубок без pid: такое задание не стартовало никогда
+# Черновик вне каталогов очереди и слотов, чтобы не попасть в их порядок
+write_record() {
+  local file="$1" started="$2" why="${3:-}" draft="$HEAVY_DIR/.draft.$$"
+  { printf '%sstarted=%s\n' "$record_head" "$started"; [ -z "$why" ] || printf 'why=%s\n' "$why"; } > "$draft"
+  mv "$draft" "$file"
 }
 
 describe() {
@@ -115,6 +152,21 @@ cmd_run() {
   done
   [ $# -gt 0 ] || die "нет команды: heavy run --name \"проект: что\" -- команда"
   [ -n "$name" ] || name="$(basename "$PWD"): $1"
+
+  # Вложенный запуск: предок уже держит слот, и своя очередь заперла бы его навсегда
+  # Метка живого держателя — идём сразу, без очереди и без своего слота
+  local holder="${HEAVY_HELD:-}"
+  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+    local inside
+    inside="$(field "$SLOTS/$holder" name 2>/dev/null || true)"
+    [ -n "$inside" ] || inside="$holder"
+    echo "heavy: внутри $inside — без очереди" >&2
+    export HEAVY_HELD="$holder"
+    local rc=0
+    "$@" || rc=$?
+    return $rc
+  fi
+
   local cap
   cap=$(awk -v t="$(total_gb)" -v s="$HEAVY_MAX_MEM_SHARE" 'BEGIN{printf "%.0f", t*s}')
   if awk -v m="$mem" -v c="$cap" 'BEGIN{exit !(m > c)}'; then
@@ -123,14 +175,15 @@ cmd_run() {
   fi
 
   local me=$$ now cmdline
-  # ticket и slot глобальные: их читает trap EXIT уже после выхода из функции
+  # ticket, slot и record_head глобальные: их читают trap EXIT и write_record
   now=$(date +%s)
   cmdline="$(printf '%s ' "$@" | cut -c1-160)"
   # Номер в очереди: время старта и pid, сортировка по имени даёт порядок прихода
   ticket="$QUEUE/$(printf '%012d-%08d' "$now" "$me")"
   slot="$SLOTS/$me"
-  printf 'pid=%s\nname=%s\ncmd=%s\nstarted=%s\nmem=%s\n' "$me" "$name" "$cmdline" "$now" "$mem" > "$ticket"
-  trap 'rm -f "$ticket" "$slot"' EXIT
+  printf -v record_head 'pid=%s\nname=%s\ncmd=%s\nmem=%s\n' "$me" "$name" "$cmdline" "$mem"
+  trap 'rm -f "$ticket" "$slot" "$HEAVY_DIR/.draft.$$"' EXIT
+  write_record "$ticket" "$now"
   trap 'exit 130' INT TERM HUP
 
   local said="" waited=0 why head_since=0
@@ -158,13 +211,13 @@ cmd_run() {
     # Отсчёт ожидания первого идёт, только пока слот свободен и он первый
     case "$why" in "слот занят"|"впереди очередь") head_since=0 ;; esac
     if [ -z "$why" ]; then
-      sed -e "s/^started=.*/started=$(date +%s)/" -e '/^why=/d' "$ticket" > "$slot"
+      write_record "$slot" "$(date +%s)"
       rm -f "$ticket"
       unlock
       break
     fi
-    # Причина видна в heavy status; черновик вне каталога очереди, чтобы не попасть в её порядок
-    { grep -v '^why=' "$ticket"; echo "why=$why"; } > "$HEAVY_DIR/.why.$me" && mv "$HEAVY_DIR/.why.$me" "$ticket"
+    # Причина видна в heavy status
+    write_record "$ticket" "$now" "$why"
     unlock
     # Сообщение повторяется только при смене причины, а не при каждом новом замере памяти
     if [ "${why%% *}" != "$said" ]; then
@@ -179,14 +232,18 @@ cmd_run() {
   done
 
   echo "heavy: слот взят — $name"
+  # Ребёнок получает метку держателя: его вложенный heavy run не встанет в очередь
+  export HEAVY_HELD="$me"
   # Команда — дочерний процесс: слот держит этот pid и снимается в trap при любом выходе
   local rc=0
   "$@" || rc=$?
   return $rc
 }
 
-case "${1:-}" in
+[ $# -ge 1 ] || { show_help; exit 1; }
+case "$1" in
+  help|--help|-h) show_help; exit 0 ;;
   run) shift; cmd_run "$@" ;;
   status) cmd_status ;;
-  *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) echo "heavy: неизвестная команда «$1» — справка: heavy help" >&2; exit 1 ;;
 esac

@@ -8,8 +8,8 @@
       "history": []
     },
     "README.md": {
-      "version": 21,
-      "sha256": "a8a5f56835be2bfe9967c3fbf517f398a595e55122e6ac86eb64fefc4823875f",
+      "version": 26,
+      "sha256": "daf040ccdd688467ca4c08db16d8adf8968a2088af55b2668fc933ecaf0b37d3",
       "history": [
         "66163d07e6be83fddbe2dc4d8ffada1e0b59fe7b9b06481a86c61ab941885aaa",
         "f49d00e81147a9fa5015cb04e9be29df8169833262ba28264d921219dfcd2dbb",
@@ -30,7 +30,12 @@
         "7d251b202708204ddd67bdf6bdc134659d58e3bf5da6d4adb2789106fef3ba41",
         "d4180c72b966f8c9bec5dfb002e0790bc59777c7866517f5b40e8de9ee00c029",
         "d236b9fc317ac310cc2aa5b9773dd76f77c98d25aad9f5b7bd31ffca64c9a557",
-        "95bb6b0524ed7b323b0afec6e813b611ddbf79992449d8752df256c9a66c1cc6"
+        "95bb6b0524ed7b323b0afec6e813b611ddbf79992449d8752df256c9a66c1cc6",
+        "9abfbfc113e8112a7a62125705a83d687fb837e1e0e86b3601aa82f5cd967b44",
+        "6b8195a2a619804c18b40935c4e77d4e19cb42640dd681278d10fa4e0e96f71e",
+        "3969e7dd8cab1cfa177388e564ffb0f4495edaa6460cad896b908aefcf0e0ece",
+        "a3f1804d6d504bc3360fe74a968739e3a2a1d05d40826cef01413aa8a136a205",
+        "3eb18c74854fb9473ae62863b5da35c404ffc9a53a02eb84cd58b9e254762b6e"
       ]
     },
     "agents.json": {
@@ -103,14 +108,13 @@
       ]
     },
     "hooks.json": {
-      "version": 6,
+      "version": 5,
       "sha256": "3085edaae99e798ad4b3b2f6f09d9524f485dbf966f2288caf77cb5e537c5c56",
       "history": [
         "974f1918da89ad9caad0dbf05b0db41ea9f9be7ec106aec8720e98ef03592794",
         "71156e0a6dd69a235f661d69dbc18d30202c2092e421141315b83a23ff7597bb",
         "3ada45347ef8f6ea069456ac7392d04101c97944e9fbe72458913369c8184c7a",
-        "c127af783beb90d374ed478fe2b0dde7649f68c56caa0dcc8e38f2a65fed2675",
-        "1f0f82acc249f3e4d93cbdd95dad3f5ddd0e78876ff7d15e6a7c454807d8a551"
+        "c127af783beb90d374ed478fe2b0dde7649f68c56caa0dcc8e38f2a65fed2675"
       ]
     },
     "http-client.env.json": {
@@ -340,7 +344,7 @@
     },
     "providers/google-gemini.jsonc": {
       "version": 8,
-      "sha256": "6847904ed33b8999d1abdcb746ed2267af0a7021bafa5d71b8326e813d4d441a",
+      "sha256": "cbaac70e62a02883484303063705e458ffc1bb974c293bc470d327273f3e5f74",
       "history": [
         "e99fdc24d0a41d56cc63f993b42e074c72d2bace7037dcfb6a272ad8b745b782",
         "942d775b4b4e4b906e41f956e2f59fe6b822f16b4c7f8defe40164f931961dbc",
@@ -348,7 +352,7 @@
         "ecde0ff1ed000bdb11ba7fb4cbdcb1212e97beb57d0cd7e8be08fbcd11ca0300",
         "f68369736b12fd96f67828a9c98721d8286fcc6a714c10ff511b65fff41f9a7a",
         "6ba5791ee14c4464aa1da213f028cd813e0ffa950101e2bf28fd962ad0daa155",
-        "608e757c6db7ee33315cfabc2455cc6a0655d76c0ed74d7019e3c4e6d2d0e60e"
+        "2df99d725ed5da128c8df6327c0b78773aef4722a1a2814b8b61e75c644abc1d"
       ]
     },
     "providers/google-vertex.jsonc": {
@@ -448,8 +452,8 @@
       ]
     },
     "providers/openai.jsonc": {
-      "version": 17,
-      "sha256": "edb2fbef73cb4a1540441f67eacfef08a490c49a026b09106fe7783fc3766dce",
+      "version": 18,
+      "sha256": "242d933f48bc4dcc7695d4b0bc6bedd699c9b1428b7ba9d2418d13efc2ce64c7",
       "history": [
         "1957032a3a7879d5dbf0d35a26d8faf0b08136e878ec0a7009ff24f8ded4e0a5",
         "1cb8fb2d30905cd9bcb67a3efc1208b02ccaeb1f771a7d0086afb4f226f3f10c",
@@ -465,7 +469,8 @@
         "7db11259ab138b2172981f0bb8dc0f5e00a388953a7c68305d8a63d10f3d7be7",
         "12b9a255e87b15ad5e2ffc58773afcc9be158b67f891d4c76b07048ef56cc9fe",
         "27ca33387d85ebb73ac0daed884f5a25fcd4d20abf9768b8b439d211136c47c7",
-        "de890805edd14d3b62373dfc0659774c71564fe4074014b1ac323e80881397c9"
+        "de890805edd14d3b62373dfc0659774c71564fe4074014b1ac323e80881397c9",
+        "1764574486f85ed09acac70222d5f4c14a3e4c89c20b7b0aedd9b61eda06aada"
       ]
     },
     "providers/opencode-go.jsonc": {
@@ -538,7 +543,7 @@
     },
     "providers/zai.jsonc": {
       "version": 15,
-      "sha256": "af8314c8d9a504fc013f50f255022b8a23af4129c0f6b994d31132a95352cc23",
+      "sha256": "9e33319ac8728cd45a6304e63cddc8e94635910e9824103a3366b2cbd4dd20d7",
       "history": [
         "bc0e1025aa398b0d162764ac7e03f4a097b9b76da5ac904d92f537c782b913ef",
         "33c1f61375f204285975d9a05b8b6e17a9adfe23a7f6a39b5665de7c0b9fe6fa",
@@ -582,9 +587,17 @@
       "history": [],
       "vibeVersion": "1.0.0"
     },
+    "rules/attentiveness.mdc": {
+      "version": 2,
+      "sha256": "b3784e74737d55666e3094a49ac964f520118e081c816743e8c31109d6895bd2",
+      "history": [
+        "b54835618b07d220d6d58adcac8384b77f9d69df58ea427ddc7fca3f17c6dc1d"
+      ],
+      "vibeVersion": "1.1.0"
+    },
     "rules/brigadier.mdc": {
-      "version": 14,
-      "sha256": "39eebdca07ae7bc2527706be9894fd4f70cc011ce08570750996b37594d5e635",
+      "version": 23,
+      "sha256": "39d45c54bff7272b22fa72f90e2d192f0b4fdfa4a6e1983f861747a3c3765dd4",
       "history": [
         "c8387a821824bd71df637f35f4417b8f072b7fa87ab878f4f652a3e54c22094b",
         "170d97fb76c9008fa53afa6cb0a2fdffc5f69fc60bebc9c76d5cfdb385ff9200",
@@ -598,13 +611,22 @@
         "a1dd101d2d56a276201aab177f989b01305fd0712d31201164da1b67ddb74ffe",
         "01de9fee250e941bf3826a7fc6aa2b6543a5ad7d80653fecb57c155a204af8dc",
         "dd4b43b13aafdba14545c64e572de46516da4081c7faaea67d11853793be28a6",
-        "517c32ae6c95f49c015c470db8b7239a64ef535ba8d6ebf138a9bee7b6830bd7"
+        "517c32ae6c95f49c015c470db8b7239a64ef535ba8d6ebf138a9bee7b6830bd7",
+        "39eebdca07ae7bc2527706be9894fd4f70cc011ce08570750996b37594d5e635",
+        "794336fddcfa433ab2e4fec9811a784d08220525fd30f4c4f22da5dfe50f19fe",
+        "629f36b2e56dc35c2d7ef23dffdff89e8658444121da06bd764985c998306715",
+        "406794af09b4778125b838cd7a7f922fd295bc1a4fe095b69db79ed4e82a5a11",
+        "8a5c92c476a284e3ff434baa23adf1b0d1c6ecf297b2ccbe9a83e25c573aff4c",
+        "5bc46856cdc0bc2c3ee533dde250f7bb8cdee5d1ce0ebd7969eba08459316b56",
+        "28ad0f2c785350770d4c2db9d0e975a3859adb49dabf15764752d6319271a531",
+        "fce33e98ba480f1eb47e5169971ba620662997fed186b8901bac8ff31a401558",
+        "b4cab23d5a18d046ab8ffde437afa25285e518e7cbac89c85fe2944fed7e9574"
       ],
-      "vibeVersion": "1.1.0"
+      "vibeVersion": "1.3.7"
     },
     "rules/clean-rules.mdc": {
-      "version": 8,
-      "sha256": "5f77900b85260e134c50db74ce276cd6cd52b4efd3269d552a89ca6f93c4b62e",
+      "version": 9,
+      "sha256": "ca3073a9c28c89067114ea578561551b0df795434b5f48db777c5752625ace03",
       "history": [
         "bd459a3233045ec34c6bc553ede775728a9bd75992c83261cc7b1db5a9e285ce",
         "ca1a55531ec3590e5328803162772b7061dbec8c28bd5184a2a012a7a06c0eaf",
@@ -612,9 +634,10 @@
         "2f4dc671993c46e68c96e2b01415af7f887cb585d067431edecd7a611f7f640f",
         "06715aaccfcd8cddd6f9d003637cbf5f243085ecac54de174296d1b92f06571a",
         "a5214f4eb6a813c65f8b354d354961f3cf478a773b837e99f52c7aa3f4f9f4dd",
-        "39b06a75ee0ee11f945cf358944b28449a363914c725d179f0d8686b91e4f0d3"
+        "39b06a75ee0ee11f945cf358944b28449a363914c725d179f0d8686b91e4f0d3",
+        "5f77900b85260e134c50db74ce276cd6cd52b4efd3269d552a89ca6f93c4b62e"
       ],
-      "vibeVersion": "1.0.0"
+      "vibeVersion": "1.0.1"
     },
     "rules/context.mdc": {
       "version": 1,
@@ -623,15 +646,18 @@
       "vibeVersion": "1.0.0"
     },
     "rules/dev-engine.mdc": {
-      "version": 5,
-      "sha256": "9469eb10d1285c314c7a20bb498960965d1bf7a3f61ebcd9466c957d85b72ee8",
+      "version": 8,
+      "sha256": "aad6ef2d23deb71f5f4ca5c7ca56379fe44e2b3803e81061e8cbb157269b577c",
       "history": [
         "9df1f33060c133ffabc55f0158c9a3e2aa1bcd9f1c16e5ae5324b7e8f6204891",
         "6c00af49f895afd3d8da1d563da85e4f92de41c4b043a889c8baf4d91af7eb05",
         "202dd9bae340937c8791cafb2b4487561a54cd220c32f5d6f2f628efea443a34",
-        "fac2095d9fc580148f536fab51b5331f46b1a3d2cfe1bd25f56f6c830e888cc7"
+        "fac2095d9fc580148f536fab51b5331f46b1a3d2cfe1bd25f56f6c830e888cc7",
+        "9469eb10d1285c314c7a20bb498960965d1bf7a3f61ebcd9466c957d85b72ee8",
+        "58f0fe42d8969ae2c004759297b4f02d3b355906ffa484e901af3ce34b78011b",
+        "55c43de364bffbc098480f1e0f9958267fa209638a4a6b3f13074bb04bb2e652"
       ],
-      "vibeVersion": "1.1.0"
+      "vibeVersion": "1.6.0"
     },
     "rules/heavy-queue.mdc": {
       "version": 2,
@@ -859,8 +885,8 @@
       "history": []
     },
     "skills/brigadier/SKILL.md": {
-      "version": 11,
-      "sha256": "21959364fd5e9b410c4c086951ab302309c0bfd029ce30ae600070220fd50768",
+      "version": 31,
+      "sha256": "20aa6e99e6c6a331f40e82a4b11c98b85e0d40da1b1a16e02fabd953e9f9cf97",
       "history": [
         "0b9b4d3c24c8c1a68fe10d60dce64353a00dfcbe4506a37f0d2ecc6898578e9d",
         "341160d2a78b4351f5105c76cd9619db7f37a32c458015b4399870703eeead3a",
@@ -871,25 +897,58 @@
         "ca253a644836eb8be0e0cf92c002f793ff7cb5f3c1061b7810c109414f6e95f7",
         "1c25d6319f09c37f693108d619eef45a922167e957c708f2498b7879b5337816",
         "1f8d3dde96fd62c5bf920d847784778b623cb1147b4c49c210d849dee16b1f22",
-        "b232e14160b5e6b8320c586f63e57947d95c5e82a04c6e776b68852fd33307d7"
+        "b232e14160b5e6b8320c586f63e57947d95c5e82a04c6e776b68852fd33307d7",
+        "68c059b4350abf44331fcd89f86dd103a745a91d796a4232a1ed96b3c085fd89",
+        "757a3bb7ec908e7090a4a6f02422639215b2040f3d9e1bac508c7ab96e05b953",
+        "d652f3b7145df416978c5e919691ed4e7353d6047f9694cb93b4aac5f54bfdc7",
+        "e2c2455a2764cdba7e1a4470a9288c365ea47471a1b86edb0588082f4b5b18cf",
+        "2afd0d13200115e03c83c6abb9bbbc1dd5a138d5fd833f763fbda6e000dc4c84",
+        "d0ae0d633148343346e454902531fb4ba30a8795e17bb2b336d22d9f6d273a03",
+        "dbeabbaf2adec520add6f94a74ee8b92f26ad0930c8a4d3d8f818302dd6d8191",
+        "ff237d372ad4ee439f6dfb4ddf470cf88a2287267044169e3b65de322e385303",
+        "30e3931126c0ab26fa02fb501372834ca439f0aea13ca095ca820222c61abac4",
+        "efd6894ad8808b56c82475cd7b418593404a218e6f8db0e0ef5565a07382d8ec",
+        "0e11e5d27c6ba1201acd02abc073017627e7b8d5b8d0a6f7cd90cb851ec568df",
+        "bccb34170b9441f9e0092c78cbcc4f86bd66b8a2200fedb49a2063064ccc4320",
+        "3ed85c95cd82622ab70c312cec9599c901ca018de29dd75502913ce9d0cef1c3",
+        "d1f2f737d5b9e9215f1e6305bccfcdefbcd4a46c9a6621578e4d8337a7f7456a",
+        "f5d5c1ce2af94125bbc470c846fc3880f8782c8f7dd405e12435d7b926ac953b",
+        "4df83909954d58cbfca4a33826b0a0be795d7d70bb9080dc5866e3b45e77d560",
+        "8cd0e7dac5c186404c48b73662bc8bd204bc9b09f52cff2b2b3d11aa0a59498e",
+        "2aa2e1bba986c446ba5081a4b17bc1a1bc0be83895d6695fb4a8d4ab2fb08f26",
+        "b516fd6f488b9225d0d872159310b6df287425da476d1df3698abb28cf76ee24",
+        "3361653042aacd03d44d40b885483635f9668247e8183e8c6ae5035ad6de0d46"
       ],
-      "vibeVersion": "1.3.2"
+      "vibeVersion": "1.5.3"
     },
     "skills/brigadier/evals/evals.json": {
-      "version": 1,
-      "sha256": "4d468e2e97c81f2793014381dc9bf9ba83a5f4e777ead1af0eef510318ab20a8",
-      "history": []
-    },
-    "skills/brigadier/heavy/heavy": {
-      "version": 2,
-      "sha256": "351414e13465e2e1ad641ad6c99fd5f14597dfbe13279f7e0881948a1db1dd12",
+      "version": 4,
+      "sha256": "08ce0e9a854e413fccaafc28dcf18b0178acd53b53e60027e55a84ebc458cf4b",
       "history": [
-        "b514c29189bf64d692683f831f7adf2c59a9fc652aca3104f8f58ad8378932f1"
+        "4d468e2e97c81f2793014381dc9bf9ba83a5f4e777ead1af0eef510318ab20a8",
+        "95206c6cc546d96c1c09fd893302649bc6df70a09df0ab4297f40df387243728",
+        "b3128526a623840a1f9cd986a6915585ffd1f54ec8b0cf8ee89a4664c163a915"
       ]
     },
+    "skills/brigadier/heavy/heavy": {
+      "version": 6,
+      "sha256": "50593a4ff191b844384bdc0856112293cbe780925f040814458c99f31a47d7ae",
+      "history": [
+        "b514c29189bf64d692683f831f7adf2c59a9fc652aca3104f8f58ad8378932f1",
+        "351414e13465e2e1ad641ad6c99fd5f14597dfbe13279f7e0881948a1db1dd12",
+        "f10e4b16eb6387e151d8920e180eb9b08577df68018714c5d36d9478644692af",
+        "64a640ebeb5e7ae852c69d2babb3db835e7261d1ea20f13f4836bf02ebbbb2d2",
+        "64598ceb4bd2e170c3325acc3b15768ecd2e58c928d73e6ad474d9adf629dd48"
+      ]
+    },
+    "skills/brigadier/heavy/test_heavy.sh": {
+      "version": 1,
+      "sha256": "1756ff3873ec517d72fd4657921b3c308444b43166987fd753d2a67f4bc8bd68",
+      "history": []
+    },
     "skills/brigadier/worker/README.md": {
-      "version": 10,
-      "sha256": "af96a6cd673073cc7a1450c227986cb9bf400e4351c2e9ae6b1311dd215bfa5c",
+      "version": 21,
+      "sha256": "1d53ccfa5d8a87ba1371dcce117737592a4c1fe18892e1b3ba9b138992814784",
       "history": [
         "82f00708c56dbe503230c840e1effdffb01d7c2845f83b106c17bb231f4e0146",
         "a56241a1c84fe7509bcba6c6947dc20a30d98b704b67f21f18ffa18ed379974d",
@@ -899,20 +958,78 @@
         "0393817e2f35fd70694f56ac1e1e9ff12f178b9a406bb386b7c3bafb706b86e9",
         "c6376a19689d34360940581bb8dc6d128ab820c836bc74fcbef4b779f1777879",
         "464c8b0da05cee05cbb9efdb4c3dff1dfda31cc5ea79e62977fd236ea898e98a",
-        "96b565dc20a05b75c28a61b22149052c01d7eabe6ff7fe55034428dd0ca4e5bb"
+        "96b565dc20a05b75c28a61b22149052c01d7eabe6ff7fe55034428dd0ca4e5bb",
+        "c0cd06a5c4a4abfd66e89360438556c77c326e530c3316e73a6e1e4e1c2fc1c3",
+        "072c56a180d280bf1c81a54167fc0f55940ed24025eafa9569ba8a54900fb50f",
+        "c68588c701d8643d4b4814e5b88721ac8ee76f67f6121037f9d6bf22e511a229",
+        "717b2fda557f76ec18d6deadf56ee1533c96ba776fa64438cc24e3fd240e7744",
+        "8612784d543c997b83ae4c6f1f6861cfc5d268fdccd945f50786ce6f81e8327f",
+        "d31544ddfa000868ca92383a247cc49278a8008567c07b5e4d7979d54b9195fa",
+        "bf2bf5cd9e5552fd39680d85b1d93b4726201506ba7102b57a03eba7618463e9",
+        "47d9f7759d5072cfcaa130cd7503d0f52bacae355ca6f564080931eca3b3e9e8",
+        "6c4afaa666be9e0495565faf4c5dbf9adb32896459ec11f690610336f949f559",
+        "f3f1d7b915dba7da8424c13f5544c34592d42f9e3d5415a6d622de4ca61fd374",
+        "5b5125e3ffe600d244569471507c5b0020dae2aa2c466b09f039b30eb874c5e0"
+      ]
+    },
+    "skills/brigadier/worker/kimi_worker.py": {
+      "version": 14,
+      "sha256": "02ebb04c1f7dac6b486928c9ce752ae3f98067dc2b3e923648c714731a3a7025",
+      "history": [
+        "32a998f2fe55684847c1871f13ac30646ac2be3edb3052648018105a4bb462f2",
+        "c8dfd383920d9b6dba3d6c145a9c440acfbf19096e6e62b1bf06851d06425a1a",
+        "099fc0457c48d012bc8d3a843dff2d02b826eebf45b99a5736b4a2adc2817846",
+        "88390e9b64ed2861ce611f7405d1d4773daca684e75fea9451f6900073e9f316",
+        "ba63fd77e07dd3d204790c5bf2ebd6932960cbc7532975bacd3da9eb04c7f640",
+        "9caf24c8cda13ee4b0df543f4f03f9a2eaf0410f97fd82530980ecefd9f1c4b8",
+        "968a7c59552b8e0d6ee5a999340980dfa5034bee1b971888588302c421b14dd2",
+        "16bb8f4e37c4e9167934827dc884b93daa01187c0c62deb3b122ad5cc246819b",
+        "bc8406460da2865f6dbb9efc3d6e1ab953800630288387cf56a2d01a527e7669",
+        "af5a2bd5ce864b0970dc0464553e8613a3f4a43ffee0a2599920298c6a8b3561",
+        "ea85d8dd9423d05ff3b9088cbcef455b0497002e19f1adfc7e7657fa9134bda3",
+        "893dec499d112c6067a571b4f4cdc02a0c2b049aff54bb500c1c6cf032c338c9",
+        "bda2bca43890e5e8814a0f9d75fcb04dd2525ae8aa2fdb31e789bff0cfc8ef2b"
       ]
     },
     "skills/brigadier/worker/providers/deepseek.json": {
-      "version": 3,
-      "sha256": "5b6fa940658cf03d3ca587f8064356e1a4ccd5bc6461f4c6db7b9763f4fbfbfc",
+      "version": 4,
+      "sha256": "c86c9123a535c6cfd66f116ec518517e2ab85e203ce4b75ac818befe387639f4",
       "history": [
         "a91f7d7840e2051b5b75f1ede6220db64017241948dfcb4b597f55946ddae794",
-        "b5f0401f3f055517f06e2c425be4cdb0f40e48b2eccd70d769898bbb90bd08c1"
+        "b5f0401f3f055517f06e2c425be4cdb0f40e48b2eccd70d769898bbb90bd08c1",
+        "5b6fa940658cf03d3ca587f8064356e1a4ccd5bc6461f4c6db7b9763f4fbfbfc"
+      ]
+    },
+    "skills/brigadier/worker/test_cargo_cache.sh": {
+      "version": 1,
+      "sha256": "50cacda64ba290b54c25b79fa2046d8b682c4de885b29f2c30f3fb2ff79d1e04",
+      "history": []
+    },
+    "skills/brigadier/worker/test_help.sh": {
+      "version": 3,
+      "sha256": "55760894f25464473d28ab8053304379d33e1c35f0a1616ee9c418fbd4a2d210",
+      "history": [
+        "e90ccd4d01911213d8eaa57c4a0ab876e639839a62933326e03c32f0e819a761",
+        "0eca4630528a374ba1b4247dfe0ca2ce4e4310d148550595c8dae70c2387cfa5"
+      ]
+    },
+    "skills/brigadier/worker/test_kimi_worker.py": {
+      "version": 9,
+      "sha256": "aee15f04f37afe8be61e7a4472ffe65fd156721fededf3e001ea3093852d1a11",
+      "history": [
+        "6eff71a435cacf5fbd20759334a918af9f72ee1c7011509878712a9e6d8e70dd",
+        "aef6dbd81806893f43cf4443dbbd911e4a603b074e251e853e659a6b8ac72825",
+        "415039b8279ea0e86a66525f34fc4a34f2c0bc564588d3ea95b96f2aa18923e8",
+        "969e7eff751ef2d68724d60b936ca9976f09e288ff48935ca5d263baf861c4c7",
+        "bd52e995c54520451e8154628db7274da9124a59cb3305354e652997c42fccfc",
+        "36d253429c83b713c821b1dba009b8e501076566fd0292255456d189631c7229",
+        "17c0b0b38e63d553253995d904c9b397bd0a5cc61d7405d48e8086ffe7580983",
+        "a28026927fb92d78bcc17e12cc374ab65c26b6ce48ccf3078245e3a18e2ae4c8"
       ]
     },
     "skills/brigadier/worker/worker.ps1": {
-      "version": 8,
-      "sha256": "6f4345dba6ff94da1560f5c2e33972de3269447d9eca42e08a6c7d332cf75286",
+      "version": 13,
+      "sha256": "2676812d318662fc82d8fdf024a65a795eabcfbb9731b6afa7cfc148e6e58893",
       "history": [
         "6e4299b5cb636217a15275cd9020525855fa5898dfabf37e4278daadb41f1792",
         "17ae17ccec8e1682f93f98ec8a70751d962adb99e8ae69340d84a37c2f7ea6e8",
@@ -920,12 +1037,17 @@
         "2bd4a03e46aa038752b21323cea54aecefd5f571dd1eb9bc049f8bd4963b479e",
         "5fe633a6790f53d86bd4cf575363f536e43884f8ec6a29925b0ad763dc67676c",
         "215274354008482b0edb7596329b7a75efd27235e8c8f54246cea6383ab2b7f0",
-        "fedbe89b0c67ac675f812a57e682cd15410a5a3a4a7b2f41d6a99629ec84dbc1"
+        "fedbe89b0c67ac675f812a57e682cd15410a5a3a4a7b2f41d6a99629ec84dbc1",
+        "6f4345dba6ff94da1560f5c2e33972de3269447d9eca42e08a6c7d332cf75286",
+        "f8b2083c5d42a18ce7c608803b3e783a5455fe81878eb016fb28ad9e4603cf22",
+        "0029ead1ca4f0990e2e8dd5ed7372cdf8d272eff6366ceab5937a4f2313f2c00",
+        "2909347c4830240acb28a3732547bfa4f9531eab31b717a0a9c73b0f73fa75ad",
+        "3beb9b444146de4af05365073ac1f58919e4c75403e9b71edacf01bc0762bd34"
       ]
     },
     "skills/brigadier/worker/worker.sh": {
-      "version": 10,
-      "sha256": "48837bdbbd285de993ec76ebe17395e3fc739c9c58be7f9f2a2d6617518e8e49",
+      "version": 18,
+      "sha256": "5a2a7e1af549c33587a76fdb49e692f002026149217eb0c83ebe7922044f45e5",
       "history": [
         "10f0ca3dfb911c8cb75bf3f5c18a1d5580f48aefbac52e9e8da2495db35a1fd5",
         "f08da0eee72ae47551fd1574d07366ede6f532b7e4edf100a310350bdf2f6805",
@@ -935,7 +1057,24 @@
         "942929691f15935cd6826fcd2a27c813a9d4384af5385ed7c8b0802498451ca5",
         "4a36e19efc464694d555879e34c70055888b4a28cd03800efa7af25765fb73be",
         "a4d7485e9fa8379184c1665a44081e4f44b138f40d5332ca5e4ea26e4f07a7f6",
-        "b0adee4b4912e450ffc6d065a0615a5a2e2a1136e51c156360d73e653fc584c7"
+        "b0adee4b4912e450ffc6d065a0615a5a2e2a1136e51c156360d73e653fc584c7",
+        "48837bdbbd285de993ec76ebe17395e3fc739c9c58be7f9f2a2d6617518e8e49",
+        "3126f4ffdf84bfd81274f0a5ff046f54937fac9277705f227589175a5a6fa9a3",
+        "50b3c6be3048daffa8a9e2bf4a6942b65a86d48ba26efa0e91a4f95d1547be5d",
+        "246334315dc349956217d8260446d6bdd9342a702b3452ad54d9875f8d1dc8ea",
+        "4236af01af99579a193448b6734ba6b4899d125eaf0ee39aebf3382487322b43",
+        "ce9f49f78939b961bcd70d83b412679016fde959a10ca49b1f611f14e3565334",
+        "7aabb5922e9ce29b1193917e154941bb434c235d48d01b801af6bf0e11a84719",
+        "e624d8af83113de5949ce9ccb8a88f2e23aed54e1cc28574528f1810e157e119"
+      ]
+    },
+    "skills/brigadier/worker/zcode_key.sh": {
+      "version": 4,
+      "sha256": "aa40f591a4a6153a0390bc080ce7a3fa89db1823f3f7e8f90d03dfe3a6f0157b",
+      "history": [
+        "51d44b901fdbe152e28e8e35aac32f98f37774347a8a746237043215bd9f3fc0",
+        "e9bee1c8a94016ad95bab3780b81d50e3e63cc8fe23ea4bbbab6b570ff2868ba",
+        "2b1a745f4807cf96bc1e9105761c4bb59bda082d1767b0f995dd55681ea9a2b8"
       ]
     },
     "skills/codebase-design/DEEPENING.md": {
@@ -1114,6 +1253,28 @@
       "sha256": "dbe1056f9498079287e9fed95a5a6c6673c6e52436f3e0e16b87fefd087c281c",
       "history": []
     },
+    "skills/google-sheets-docs/SKILL.md": {
+      "version": 4,
+      "sha256": "853c9c8c0132e0200cb313a4c318e84754493de9ccad28171c3f306f24a2261e",
+      "history": [
+        "158369af55c0662cdbf90620001e89492fa2aaaae76c25cdbee5525b6670438b",
+        "6ca4bc82d8bf960e50331e1c3e92af3f384fd71fea087e148d7618ffbe59f9c0",
+        "e28d37841bba18971651297e5f436719a8b16ab30ec40e4e978a299a34f59ecf"
+      ],
+      "vibeVersion": "1.0.3"
+    },
+    "skills/google-sheets-docs/server/gauth.py": {
+      "version": 1,
+      "sha256": "3204a695f599e7d72a30dbb34937393e3226b5b9878c12ea73a5ce05e4fb13c9",
+      "history": []
+    },
+    "skills/google-sheets-docs/server/server.py": {
+      "version": 2,
+      "sha256": "d7a1a9a4e3008068c1ebaaf34d2a0cbfce33c2f5cab3c10dca56473d054207b1",
+      "history": [
+        "1e1f903a2ae1e0ed037d883a2d09443edb09bc3108034a6dbd41519b2ce5a159"
+      ]
+    },
     "skills/grill/SKILL.md": {
       "version": 3,
       "sha256": "71585d1273f74b15db4fbbc804ffc567c68dc399ea20f6119837e2c0eaac1e19",
@@ -1142,19 +1303,56 @@
       "history": []
     },
     "skills/implement-specs/SKILL.md": {
-      "version": 5,
-      "sha256": "51dfca2d954458c1fd70db5acd3ff4798fefa505021ed91637bffa719d03fd12",
+      "version": 6,
+      "sha256": "00b3114cc4338ed928acbe97a8713251b1c7ac9b96958ff90af877927e2135d1",
       "history": [
         "971456e56d1ff47cf3d3262034f5c7ef7301dfa7b282724b167609e840113f9a",
         "985c9f69020faf73bccab38c75a38bb3041a0efd47fe2efe5180ccdc7efcdb63",
         "656a731cbcd90133d4c77779d360bbe6a09382a88018c701be68c52f36dfda8c",
-        "43e03b56bb6ffb43ab879cbc0179dcb2db938bf269a157f15240e018d92aebc3"
+        "43e03b56bb6ffb43ab879cbc0179dcb2db938bf269a157f15240e018d92aebc3",
+        "51dfca2d954458c1fd70db5acd3ff4798fefa505021ed91637bffa719d03fd12"
       ],
-      "vibeVersion": "1.1.0"
+      "vibeVersion": "1.2.0"
     },
     "skills/incident-review/SKILL.md": {
       "version": 1,
       "sha256": "b99d44335b4949445c70ef7b338a4bb52e93ea2b8f28c2c3a94e4f3526dd11b7",
+      "history": [],
+      "vibeVersion": "1.0.0"
+    },
+    "skills/known-problem-first/SKILL.md": {
+      "version": 1,
+      "sha256": "067b692d4cb2e2b994d27aa802ee7b63d528f6b822dd1b494728c249de989df3",
+      "history": [],
+      "vibeVersion": "1.0.0"
+    },
+    "skills/known-problem-first/references/known-problems.md": {
+      "version": 1,
+      "sha256": "5b1ff851efe766e4da9ab01f9be04ad878c79b0589daf430bff651272ab7f1df",
+      "history": []
+    },
+    "skills/known-problem-first/references/standards.md": {
+      "version": 1,
+      "sha256": "8469513feb8b01fcda623020db412e53dac53d26f0529e3091b481ddd15f6ec7",
+      "history": []
+    },
+    "skills/lay-it-out/SKILL.md": {
+      "version": 2,
+      "sha256": "e1ba07007a83717449a05897938207ac116e5ebc5c695ce63c52192249b37258",
+      "history": [
+        "1c0fadfc0a7cd670f217fd8aee3e90e2046c11bb6d6544f238804d8c3d798ee9"
+      ],
+      "vibeVersion": "1.0.1"
+    },
+    "skills/make-memory-shared/SKILL.md": {
+      "version": 1,
+      "sha256": "645d86360b50badf96d7a636cf874e3bbb811f57b13cc4237260d3cfbb497c49",
+      "history": [],
+      "vibeVersion": "1.0.0"
+    },
+    "skills/manage-spec-change/SKILL.md": {
+      "version": 1,
+      "sha256": "c22f0db870df4b3231e4866839f3bd4c52390bf844d7ed100705f0b04a00fd31",
       "history": [],
       "vibeVersion": "1.0.0"
     },
@@ -1219,6 +1417,12 @@
       "history": [
         "56f4a1d6da07f8b2a27e4b99f7c6bd3c63b6ca916a300549b5aa3aadf76760cc"
       ],
+      "vibeVersion": "1.0.0"
+    },
+    "skills/personal-roast/SKILL.md": {
+      "version": 1,
+      "sha256": "bfb5023868d6b95d056b680f8c7af3bd16b2995822b69d9ba3c1b3d5e669ebfd",
+      "history": [],
       "vibeVersion": "1.0.0"
     },
     "skills/pqc-migration/SKILL.md": {
@@ -1387,15 +1591,16 @@
       "history": []
     },
     "skills/spec-driven-implementation/SKILL.md": {
-      "version": 5,
-      "sha256": "343e0b759dd325bf3759e54f60c0ec7a56239093ac98a460080b3d50e6a86b70",
+      "version": 6,
+      "sha256": "e890fc46538618760a4ba7b4c4579358e5b8eb56e12fec14e9e4ddbe2b1f6f48",
       "history": [
         "5a66167e446e8f1e59945cadd2e4ad00d32c9e33fe64d799d95768266df5cc67",
         "6f6e898e5010214275c1c516aac9574284b8fd2d32bf2cc8a4dd424f70af9883",
         "3fdd6ec6ab9266c311624ed09f10bdd05bdd4e56e76da227db3526e74ca0ab20",
-        "92fef6228c41b400a4aa7186a83a7037eeb19a60f92b8a2a53f4d120c92f1913"
+        "92fef6228c41b400a4aa7186a83a7037eeb19a60f92b8a2a53f4d120c92f1913",
+        "343e0b759dd325bf3759e54f60c0ec7a56239093ac98a460080b3d50e6a86b70"
       ],
-      "vibeVersion": "1.1.0"
+      "vibeVersion": "1.2.0"
     },
     "skills/tdd/LICENSE": {
       "version": 1,

@@ -4,17 +4,18 @@
 # Главная сессия остаётся на своей подписке: переменные подмены живут только в дочернем процессе
 #
 # Команды:
-#   worker.sh set-key <провайдер>
-#   worker.sh import-key <провайдер> [--from-file <путь> | --from-legacy]
-#   worker.sh check [провайдер]
+#   worker.sh set-key <провайдер> — положить ключ провайдера в связку
+#   worker.sh import-key <провайдер> [--from-file <путь> | --from-legacy] — перенести готовый ключ из файла, окружения или прежней записи
+#   worker.sh check [провайдер] — проверить, что ключ на месте и API отвечает
 #   worker.sh watch [путь к журналу хода] — печатать ход исполнителя вживую
-#   worker.sh gates --dir <worktree> -- <команда гейтов…> — прогнать гейты и записать отпечаток дерева
+#   worker.sh run --provider <имя> --tier cheap|strong --effort <уровень> --mode read|write --dir <путь> --brief <файл или -> [--base <ref>] [--budget <usd>] [--bash-allow "<шаблон>"]… [--allow-main-tree] [--owner-approved] — запустить исполнителя на брифе
+#   worker.sh gates --dir <worktree> [--target-dir <путь>] -- <команда гейтов…> — прогнать гейты и записать отпечаток дерева
 #   worker.sh merge --dir <основное дерево> --branch <ветка> — влить ветку, только если отпечаток совпал
-#   worker.sh run --provider <имя> --tier cheap|strong --effort <уровень> --mode read|write \
-#                 --dir <путь> --brief <файл или -> [--base <ref>] [--budget <usd>] [--bash-allow "<шаблон>"]… [--allow-main-tree] [--owner-approved]
-#   (потолок цены запуска — maxRunUsd из профиля; --budget переопределяет его вручную)
-#   (strong — только с --owner-approved: без него скрипт отказывает до любого запуска)
-#   (write в основном дереве git: скрипт сам создаёт worktree и ветку brigadier/<время> от --base, по умолчанию HEAD)
+#
+# Потолок цены запуска — maxRunUsd профиля; --budget переопределяет его вручную
+# strong — только с --owner-approved: без него скрипт отказывает до любого запуска
+# write в основном дереве git: скрипт сам создаёт worktree и ветку brigadier/<время> от --base (по умолчанию HEAD)
+# --target-dir у run и gates сильнее общего кэша Cargo; выключатель кэша — BRIGADIER_WORKER_CARGO_TARGET=off
 #
 # Ключ в аргументы командной строки не попадает никогда: ни в свои, ни в чужие процессы
 
@@ -30,6 +31,14 @@ DEFAULT_LOG_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/brigadier-worker/runs.jsonl"
 CHECK_TIMEOUT_SEC=30
 CHECK_MAX_TOKENS=64
 PRICES_STALE_DAYS=30
+# Повторы одного HTTP-запроса check: временный сбой сети и временный HTTP-код повторяются ограниченно.
+# Именованные настройки профиля (retry.attempts, retry.baseDelaySec, retry.maxDelaySec) сильнее умолчаний;
+# умолчания безопасные: не больше трёх повторов и короткие паузы. Обычный успешный запрос не меняется.
+DEFAULT_RETRY_ATTEMPTS=4
+DEFAULT_RETRY_BASE_DELAY_SEC=2
+DEFAULT_RETRY_MAX_DELAY_SEC=30
+# Жёсткий предел повторов: бесконечный цикл запрещён даже с щедрым профилем
+RETRY_ATTEMPTS_LIMIT=10
 # Знаков на токен для оценки выхода по тексту потока (usage в потоке отдаёт output_tokens=0); берётся с запасом вниз
 CHARS_PER_TOKEN=2.5
 # Вход в токенах без единого вызова записи (Edit/Write/MultiEdit) выше порога — признак чтения по кругу
@@ -61,10 +70,349 @@ BRANCH_PREFIX="brigadier"
 # Добавка к системному промпту: без CLAUDE.md исполнитель не знает, кто он
 WORKER_PROMPT='Ты внешний исполнитель: делай задачу из брифа сам, никому её не передавай и субагентов не запускай. Не коммить и не пушь. В конце дай короткий итог: что сделано, что проверено, что не удалось.'
 
-die() { printf 'ошибка: %s\n' "$*" >&2; exit 1; }
+# Событие состояния сессии в движке VibeMemory: тихо и необязательно, у самого исполнителя не срабатывает
+brigadier_event() {
+  [ "${BRIGADIER_WORKER:-}" = "1" ] && return 0
+  command -v vibememory >/dev/null 2>&1 && vibememory brigadier event "$@" >/dev/null 2>&1 || true
+}
+
+# Фаза до итога: check — падение через die сообщает check-failed;
+# run с BRIGADIER_RUN_ID — модель запущена, падение сообщает run-failed
+BRIGADIER_PHASE=""
+BRIGADIER_RUN_ID=""
+
+# Квитанция запуска: независимый след в ${VIBEMEMORY_DIR:-$HOME/.vibememory}/brigadier-receipts.jsonl.
+# Пишется на выходе (trap EXIT) при любом исходе check/run; ошибка записи worker не валит.
+RECEIPT_KIND=""
+RECEIPT_VERDICT="failed"
+RECEIPT_REASON=""
+RECEIPT_MODEL=""
+RECEIPT_CWD=""
+
+canonical_dir() {
+  (cd "${1:-.}" 2>/dev/null && pwd -P) || pwd -P
+}
+
+# --- Общий кэш сборки Cargo ---
+# Исполнитель работает в своей копии worktree, и без общего CARGO_TARGET_DIR каждая копия заново качает
+# и собирает те же зависимости. Кэш общий для всех worktree одного git-common-dir и одного Cargo workspace;
+# разные репозитории и разные workspace внутри репозитория получают разные каталоги.
+CARGO_CACHE_PATH=""
+CARGO_CACHE_TOKEN=""
+CARGO_CACHE_NOTE=""
+cargo_config_hit=""
+
+# Корень Cargo workspace подъёмом от каталога до корня рабочего дерева git
+# Печатает "<корень worktree>\t<относительный путь>"; код 1 — Cargo.toml нет, поведение прежнее
+cargo_workspace() {
+  local dir="$1" top cur
+  top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  top="$(cd "$top" 2>/dev/null && pwd -P)" || return 1
+  cur="$(cd "$dir" 2>/dev/null && pwd -P)" || return 1
+  while : ; do
+    case "$cur" in
+      "$top")
+        [ -f "$top/Cargo.toml" ] || return 1
+        printf '%s\t.\n' "$top"
+        return 0
+        ;;
+      "$top"/*)
+        if [ -f "$cur/Cargo.toml" ]; then
+          printf '%s\t%s\n' "$top" "${cur#"$top"/}"
+          return 0
+        fi
+        ;;
+      *) return 1 ;;
+    esac
+    case "$cur" in
+      */*) cur="${cur%/*}" ;;
+      *) return 1 ;;
+    esac
+    [ -n "$cur" ] || cur="/"
+  done
+}
+
+# Первые 12 hex от sha256 строки: python3, затем shasum, затем sha256sum; код 1 — инструмента нет
+sha256_12() {
+  local text="$1" hex=""
+  if command -v python3 >/dev/null 2>&1; then
+    hex="$(printf '%s' "$text" | python3 -I -c 'import hashlib,sys; sys.stdout.write(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' 2>/dev/null || true)"
+  fi
+  if [ -z "$hex" ] && command -v shasum >/dev/null 2>&1; then
+    hex="$(printf '%s' "$text" | shasum -a 256 2>/dev/null | awk '{print $1}')"
+  fi
+  if [ -z "$hex" ] && command -v sha256sum >/dev/null 2>&1; then
+    hex="$(printf '%s' "$text" | sha256sum 2>/dev/null | awk '{print $1}')"
+  fi
+  [ "${#hex}" -ge 12 ] || return 1
+  printf '%s\n' "${hex:0:12}"
+}
+
+# Свой build.target-dir в конфиге Cargo: .cargo/config.toml или .cargo/config от каталога вверх плюс конфиг CARGO_HOME
+# Код 0 — задан, путь файла в cargo_config_hit: такой каталог сборки не перекрываем
+cargo_config_target_dir() {
+  local dir="$1" cur top f home="${CARGO_HOME:-${HOME:-}/.cargo}"
+  top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || top="$dir"
+  top="$(cd "$top" 2>/dev/null && pwd -P)" || top="$dir"
+  cur="$(cd "$dir" 2>/dev/null && pwd -P)" || cur="$dir"
+  while : ; do
+    for f in "$cur/.cargo/config.toml" "$cur/.cargo/config"; do
+      if [ -f "$f" ] && grep -Eq '^[[:space:]]*target-dir[[:space:]]*=' "$f" 2>/dev/null; then
+        cargo_config_hit="$f"
+        return 0
+      fi
+    done
+    [ "$cur" != "$top" ] || break
+    case "$cur" in
+      */*) cur="${cur%/*}" ;;
+      *) break ;;
+    esac
+    [ -n "$cur" ] || cur="/"
+  done
+  if [ -n "$home" ]; then
+    for f in "$home/config.toml" "$home/config"; do
+      if [ -f "$f" ] && grep -Eq '^[[:space:]]*target-dir[[:space:]]*=' "$f" 2>/dev/null; then
+        cargo_config_hit="$f"
+        return 0
+      fi
+    done
+  fi
+  return 1
+}
+
+# Выбор CARGO_TARGET_DIR для запускаемого процесса; аргументы: каталог, путь из --target-dir, задан ли
+# CARGO_TARGET_DIR в extraEnv профиля (0/1)
+# Результат в CARGO_CACHE_PATH (пусто — не задаём), CARGO_CACHE_TOKEN (короткая причина для квитанции)
+# и CARGO_CACHE_NOTE (причина человеку). Порядок от сильного к слабому: --target-dir, выключатель
+# BRIGADIER_WORKER_CARGO_TARGET=off|none, его значение-путь, уже заданный CARGO_TARGET_DIR, собственный
+# build.target-dir конфига Cargo, затем автоматический общий кэш
+cargo_cache_plan() {
+  local dir="$1" arg_dir="${2:-}" extra_env="${3:-0}" ws top rel common repo root key
+  CARGO_CACHE_PATH=""
+  CARGO_CACHE_TOKEN=""
+  CARGO_CACHE_NOTE=""
+  if [ -n "$arg_dir" ]; then
+    CARGO_CACHE_PATH="$arg_dir"
+    CARGO_CACHE_TOKEN="arg"
+    CARGO_CACHE_NOTE="путь из --target-dir"
+    return 0
+  fi
+  case "$(printf '%s' "${BRIGADIER_WORKER_CARGO_TARGET:-}" | tr '[:upper:]' '[:lower:]')" in
+    "")
+      ;;
+    off | none | no | 0)
+      CARGO_CACHE_TOKEN="off"
+      CARGO_CACHE_NOTE="выключен: BRIGADIER_WORKER_CARGO_TARGET=$BRIGADIER_WORKER_CARGO_TARGET"
+      return 0
+      ;;
+    *)
+      CARGO_CACHE_PATH="$BRIGADIER_WORKER_CARGO_TARGET"
+      CARGO_CACHE_TOKEN="path"
+      CARGO_CACHE_NOTE="путь из BRIGADIER_WORKER_CARGO_TARGET"
+      return 0
+      ;;
+  esac
+  if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    CARGO_CACHE_TOKEN="env"
+    CARGO_CACHE_NOTE="не трогаю: CARGO_TARGET_DIR уже задан окружением ($CARGO_TARGET_DIR)"
+    return 0
+  fi
+  if cargo_config_target_dir "$dir"; then
+    CARGO_CACHE_TOKEN="config"
+    CARGO_CACHE_NOTE="не трогаю: build.target-dir задан конфигом Cargo ($cargo_config_hit)"
+    return 0
+  fi
+  if [ "$extra_env" = "1" ]; then
+    CARGO_CACHE_TOKEN="extraenv"
+    CARGO_CACHE_NOTE="не трогаю: CARGO_TARGET_DIR задан extraEnv профиля"
+    return 0
+  fi
+  if ! ws="$(cargo_workspace "$dir")"; then
+    CARGO_CACHE_TOKEN="nocargo"
+    CARGO_CACHE_NOTE="нет: Cargo workspace от $dir до корня worktree не найден"
+    return 0
+  fi
+  top="${ws%%$'\t'*}"
+  rel="${ws#*$'\t'}"
+  common="$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common=""
+  [ -n "$common" ] || common="$top"
+  common="$(cd "$common" 2>/dev/null && pwd -P)" || common="$top"
+  if ! key="$(sha256_12 "$common"$'\n'"$rel")"; then
+    CARGO_CACHE_TOKEN="nohash"
+    CARGO_CACHE_NOTE="нет: нечем посчитать sha256 ключа кэша (нет python3, shasum и sha256sum)"
+    return 0
+  fi
+  repo="$(basename "$(dirname "$common")")"
+  [ "$(basename "$common")" = ".git" ] || repo="$(basename "$common")"
+  repo="$(printf '%s' "$repo" | sed 's/[^A-Za-z0-9._-]/_/g')"
+  [ -n "$repo" ] || repo="repo"
+  root="${BRIGADIER_WORKER_CARGO_TARGETS:-$(dirname "$WORKTREES_ROOT")/targets}"
+  if ! mkdir -p "$root" 2>/dev/null; then
+    CARGO_CACHE_TOKEN="nomkdir"
+    CARGO_CACHE_NOTE="нет: не создать каталог кэша $root"
+    return 0
+  fi
+  CARGO_CACHE_PATH="$root/$repo-$key"
+  CARGO_CACHE_TOKEN="cache"
+  CARGO_CACHE_NOTE="общий кэш worktree ($common + $rel)"
+  return 0
+}
+
+# Строка о каталоге сборки в stderr: выбранный путь или причина пропуска
+cargo_cache_print() {
+  if [ -n "$CARGO_CACHE_PATH" ]; then
+    printf 'cargo cache: %s (%s)\n' "$CARGO_CACHE_PATH" "$CARGO_CACHE_NOTE" >&2
+  else
+    printf 'cargo cache: не задан — %s\n' "${CARGO_CACHE_NOTE:-нет причины}" >&2
+  fi
+}
+
+# Значение для квитанции гейтов: путь или короткая причина
+cargo_cache_receipt() {
+  if [ -n "$CARGO_CACHE_PATH" ]; then
+    printf '%s' "$CARGO_CACHE_PATH"
+  else
+    printf '%s' "${CARGO_CACHE_TOKEN:-none}"
+  fi
+}
+
+receipt_begin() {
+  RECEIPT_KIND="$1"
+  RECEIPT_CWD="$2"
+  RECEIPT_MODEL="${3:-}"
+  RECEIPT_VERDICT="failed"
+  RECEIPT_REASON=""
+}
+
+receipt_note() {
+  [ -n "${RECEIPT_KIND:-}" ] || return 0
+  RECEIPT_REASON="$*"
+}
+
+receipt_ok() {
+  [ -n "${RECEIPT_KIND:-}" ] || return 0
+  RECEIPT_VERDICT="ok"
+  RECEIPT_REASON=""
+}
+
+# Одна строка на попытку; кривой каталог или диск не должны прервать worker
+receipt_write() {
+  local kind="${RECEIPT_KIND:-}" file
+  [ -n "$kind" ] || return 0
+  RECEIPT_KIND=""
+  command -v python3 >/dev/null 2>&1 || return 0
+  file="${VIBEMEMORY_DIR:-$HOME/.vibememory}/brigadier-receipts.jsonl"
+  python3 -I - "$kind" "$RECEIPT_VERDICT" "$RECEIPT_REASON" "$RECEIPT_MODEL" "$RECEIPT_CWD" "$file" "$$" <<'PY' 2>/dev/null || true
+import json, os, sys, time
+kind, verdict, reason, model, cwd, path, pid = sys.argv[1:8]
+line = {
+    "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    "cwd": os.path.realpath(cwd or os.getcwd()),
+    "kind": kind,
+    "verdict": verdict,
+    "reason": reason or None,
+    "model": model or None,
+    "pid": int(pid),
+}
+try:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(line, ensure_ascii=False) + "\n")
+except Exception:
+    pass
+PY
+}
+
+receipt_on_exit() {
+  local rc=$?
+  trap - EXIT
+  receipt_write
+  exit "$rc"
+}
+
+receipt_signal() {
+  local sig="$1"
+  receipt_note "прерван сигналом $sig"
+  trap - INT TERM
+  exit "$((128 + sig))"
+}
+
+die() {
+  receipt_note "$*"
+  case "${BRIGADIER_PHASE:-}" in
+    check)
+      BRIGADIER_PHASE=""
+      brigadier_event check-failed --reason "$*"
+      ;;
+    run)
+      BRIGADIER_PHASE=""
+      [ -n "${BRIGADIER_RUN_ID:-}" ] &&
+        brigadier_event run-failed --run-id "$BRIGADIER_RUN_ID" --reason "$*"
+      ;;
+  esac
+  printf 'ошибка: %s\n' "$*" >&2; exit 1
+}
+
+# Итог запуска в движке: успех — run-finished со стоимостью, иначе run-failed с причиной
+# Сторона итога — файл JSON, который пишет emit_report рядом с обычным отчётом
+run_event_outcome() {
+  local event_file="$1" run_id="$2" model="$3" effort="$4" verdict="" cost=""
+  if [ -f "$event_file" ]; then
+    verdict="$(python3 -I -c '
+import json, sys
+try:
+    print(json.load(open(sys.argv[1], encoding="utf-8")).get("verdict") or "")
+except Exception:
+    pass
+' "$event_file" 2>/dev/null || true)"
+    cost="$(python3 -I -c '
+import json, sys
+try:
+    value = json.load(open(sys.argv[1], encoding="utf-8")).get("costUsd")
+    print("" if value is None else value)
+except Exception:
+    pass
+' "$event_file" 2>/dev/null || true)"
+  fi
+  if [ "$verdict" = "успех" ]; then
+    if [ -n "$cost" ]; then
+      brigadier_event run-finished --run-id "$run_id" --model "$model" --effort "$effort" --cost "$cost"
+    else
+      brigadier_event run-finished --run-id "$run_id" --model "$model" --effort "$effort"
+    fi
+  else
+    brigadier_event run-failed --run-id "$run_id" --reason "${verdict:-запуск завершился без итога}"
+  fi
+  if [ "$verdict" = "успех" ]; then
+    receipt_ok
+  else
+    receipt_note "${verdict:-запуск завершился без итога}"
+  fi
+  BRIGADIER_PHASE=""
+  rm -f "$event_file"
+}
+
+# Справка — шапка файла: строки с # от второй до первой строки без #
+print_header() {
+  awk 'NR > 1 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
+}
+
+# Подвал одинаков у всех инструментов навыка; в шапку не входит, чтобы не повторяться
+show_help() {
+  print_header
+  printf '\n'
+  cat <<'EOF'
+Соседние инструменты навыка:
+  worker.sh      — исполнитель через claude -p на стороне провайдера: check, run, gates, merge, set-key, import-key, watch
+  kimi_worker.py — исполнитель без Claude Code: прямой API DeepSeek (check, run --mode read|write)
+  heavy          — очередь на тяжёлое: одна задача за раз (run, status)
+  zcode_key.sh   — свой ключ DeepSeek для сессий ZCode на заданных моделях (set, check, current, remove, hook)
+  worker.ps1     — то же, что worker.sh, для Windows
+EOF
+}
 
 usage() {
-  sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  print_header >&2
   exit 1
 }
 
@@ -372,32 +720,183 @@ if age > int(sys.argv[3]):
 ' "$1" "$2" "$PRICES_STALE_DAYS"
 }
 
-# Короткий запрос напрямую к API: проверяет и ключ, и адрес, и модель
-cmd_check() {
-  local provider="${1:-deepseek}" profile base model key code body_file
-  need_python
-  profile="$(find_profile "$provider")" || exit 1
-  base="$(prof_get "$profile" baseUrl)" || die "в профиле нет baseUrl"
-  model="$(prof_get "$profile" tiers.cheap.model)" || die "в профиле нет tiers.cheap.model"
-  key="$(read_key "$profile")"
-  if [ -z "$key" ]; then
-    echo "check: $provider — ключ не найден (хранилище секретов или переменная окружения)" >&2
-    legacy_key_hint "$profile" "$provider" || true
-    return 1
-  fi
-  body_file="$(mktemp)"
+# --- Повторы одного HTTP-запроса check ---
+# Настройки повторов из профиля с безопасными умолчаниями; печатает «попытки базовая_пауза предел»
+retry_settings() {
+  local profile="$1" attempts="" base="" cap=""
+  attempts="$(prof_get "$profile" retry.attempts 2>/dev/null || true)"
+  base="$(prof_get "$profile" retry.baseDelaySec 2>/dev/null || true)"
+  cap="$(prof_get "$profile" retry.maxDelaySec 2>/dev/null || true)"
+  python3 -I -c '
+import sys
+
+def number(value, default, integer=False):
+    try:
+        parsed = int(value) if integer else float(value)
+    except (TypeError, ValueError):
+        return default
+    if integer:
+        return parsed if parsed >= 1 else default
+    return parsed if parsed > 0 else default
+
+limit = int(sys.argv[7])
+attempts = min(number(sys.argv[1], int(sys.argv[4]), True), limit)
+base = number(sys.argv[2], float(sys.argv[5]))
+cap = number(sys.argv[3], float(sys.argv[6]))
+print("%d %g %g" % (attempts, base, cap))
+' "$attempts" "$base" "$cap" "$DEFAULT_RETRY_ATTEMPTS" "$DEFAULT_RETRY_BASE_DELAY_SEC" "$DEFAULT_RETRY_MAX_DELAY_SEC" "$RETRY_ATTEMPTS_LIMIT" 2>/dev/null ||
+    printf '%s %s %s\n' "$DEFAULT_RETRY_ATTEMPTS" "$DEFAULT_RETRY_BASE_DELAY_SEC" "$DEFAULT_RETRY_MAX_DELAY_SEC"
+}
+
+# Пауза перед повтором: Retry-After, иначе exponential backoff с небольшим jitter, не выше предела
+retry_delay() {
+  local attempt="$1" base="$2" cap="$3" hint="${4:-}"
+  python3 -I -c '
+import random, sys
+attempt, base, cap, hint = int(sys.argv[1]), float(sys.argv[2]), float(sys.argv[3]), sys.argv[4]
+if hint:
+    delay = float(hint)
+else:
+    delay = base * (2 ** max(attempt - 1, 0)) * (1.0 + random.uniform(-0.2, 0.2))
+print("%.2f" % max(min(delay, cap), 0.0))
+' "$attempt" "$base" "$cap" "$hint" 2>/dev/null || true
+}
+
+# Retry-After из файла заголовков в секундах (число секунд или HTTP-дата); пусто — заголовка нет
+retry_after_sec() {
+  local file="$1" raw=""
+  [ -f "$file" ] || return 0
+  raw="$(sed -n 's/^[Rr][Ee][Tt][Rr][Yy]-[Aa][Ff][Tt][Ee][Rr]:[[:space:]]*//p' "$file" 2>/dev/null | tr -d '\r' | tail -n 1)"
+  [ -n "$raw" ] || return 0
+  case "$raw" in
+    *[!0-9]*) ;;
+    *) printf '%s\n' "$raw"; return 0 ;;
+  esac
+  python3 -I -c '
+import datetime, email.utils, sys
+try:
+    moment = email.utils.parsedate_to_datetime(sys.argv[1])
+except (TypeError, ValueError):
+    sys.exit(0)
+if moment is None:
+    sys.exit(0)
+if moment.tzinfo is None:
+    moment = moment.replace(tzinfo=datetime.timezone.utc)
+print("%.2f" % max((moment - datetime.datetime.now(datetime.timezone.utc)).total_seconds(), 0.0))
+' "$raw" 2>/dev/null || true
+}
+
+# Класс временного сбоя curl: 28 — тайм-аут, 5 и 6 — адрес и имя, 7 и 35/52/55/56 — соединение.
+# Причина не додумывается: DNS отдельным классом не объявляется.
+curl_error_class() {
+  case "$1" in
+    28) printf 'TimeoutError' ;;
+    5 | 6) printf 'URLError' ;;
+    7) printf 'ConnectionRefusedError' ;;
+    35 | 52 | 55 | 56) printf 'ConnectionError' ;;
+    *) return 1 ;;
+  esac
+}
+
+# Временный HTTP-код: 408, 429 и 5xx из списка; остальные 4xx постоянные и не повторяются
+is_transient_http() {
+  case "$1" in
+    408 | 429 | 500 | 502 | 503 | 504) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Один запрос проверки: тело в $3, заголовки в $4; код ответа — CHECK_HTTP_CODE, код curl — CHECK_CURL_RC
+CHECK_HTTP_CODE=""
+CHECK_CURL_RC=0
+check_request_once() {
+  local base="$1" model="$2" body_file="$3" header_file="$4" key="$5" out=""
   # Заголовок с ключом идёт конфигом через stdin: в списке процессов его нет
-  code="$(
+  out="$(
     printf 'header = "x-api-key: %s"\n' "$key" |
-      curl -sS -K - --max-time "$CHECK_TIMEOUT_SEC" -o "$body_file" -w '%{http_code}' \
+      curl -sS -K - --max-time "$CHECK_TIMEOUT_SEC" -D "$header_file" -o "$body_file" -w '%{http_code}' \
         -H 'content-type: application/json' -H 'anthropic-version: 2023-06-01' \
         -d "{\"model\":\"$model\",\"max_tokens\":$CHECK_MAX_TOKENS,\"messages\":[{\"role\":\"user\",\"content\":\"ответь одним словом: ок\"}]}" \
         "$base/v1/messages" 2>/dev/null
   )"
-  if [ "$code" = "200" ]; then
+  CHECK_CURL_RC=$?
+  CHECK_HTTP_CODE="$out"
+  return 0
+}
+
+# Короткий запрос напрямую к API: проверяет и ключ, и адрес, и модель
+cmd_check() {
+  local provider="${1:-deepseek}" profile base model key code body_file header_file
+  local retry_attempts retry_base retry_cap attempt=1 kind hint delay elapsed note started_at
+  BRIGADIER_PHASE=check
+  need_python
+  receipt_begin check "$(canonical_dir .)" ""
+  # find_profile считается в подоболочке: причина die оттуда не вернётся — записываем свою
+  profile="$(find_profile "$provider")" || { receipt_note "нет профиля провайдера «${provider}»"; exit 1; }
+  base="$(prof_get "$profile" baseUrl)" || die "в профиле нет baseUrl"
+  model="$(prof_get "$profile" tiers.cheap.model)" || die "в профиле нет tiers.cheap.model"
+  RECEIPT_MODEL="$model"
+  key="$(read_key "$profile")"
+  if [ -z "$key" ]; then
+    echo "check: $provider — ключ не найден (хранилище секретов или переменная окружения)" >&2
+    legacy_key_hint "$profile" "$provider" || true
+    BRIGADIER_PHASE=""
+    receipt_note "ключ провайдера «${provider}» не найден"
+    brigadier_event check-failed --reason "ключ провайдера «${provider}» не найден"
+    return 1
+  fi
+  body_file="$(mktemp)"
+  header_file="$(mktemp)"
+  # Повторы одного HTTP-запроса: настройки профиля (retry.attempts, retry.baseDelaySec, retry.maxDelaySec)
+  # с безопасными умолчаниями. Успешный запрос идёт как раньше — без паузы и без лишних расходов.
+  read -r retry_attempts retry_base retry_cap <<<"$(retry_settings "$profile")"
+  started_at="$(date +%s)"
+  attempt=1
+  last_reason=""
+  while : ; do
+    hint=""
+    check_request_once "$base" "$model" "$body_file" "$header_file" "$key"
+    code="${CHECK_HTTP_CODE:-}"
+    if [ "$CHECK_CURL_RC" -eq 0 ] && [ "$code" = "200" ]; then
+      last_reason=""
+      break
+    fi
+    if [ "$CHECK_CURL_RC" -ne 0 ]; then
+      # Сбой сети: повторяются только временные классы, остальные сразу дают причину
+      kind="$(curl_error_class "$CHECK_CURL_RC" || true)"
+      if [ -z "$kind" ]; then
+        last_reason="curl код $CHECK_CURL_RC"
+        break
+      fi
+      last_reason="сбой сети ($kind)"
+    else
+      # Временный HTTP-код повторяется, остальные 4xx постоянные
+      if ! is_transient_http "${code:-000}"; then
+        last_reason="HTTP ${code:-000}"
+        break
+      fi
+      kind="HTTP ${code:-000}"
+      last_reason="HTTP ${code:-000}"
+      hint="$(retry_after_sec "$header_file")"
+    fi
+    if [ "$attempt" -ge "$retry_attempts" ]; then break; fi
+    delay="$(retry_delay "$attempt" "$retry_base" "$retry_cap" "$hint")"
+    [ -n "$delay" ] || delay="0"
+    note=""
+    [ -n "$hint" ] && note=" (Retry-After)"
+    elapsed=$(( $(date +%s) - started_at ))
+    # Журнал повтора: номер попытки, прошедшее время и класс ошибки — без ключа, брифа и ответов
+    printf 'повтор %d/%d: %s · прошло %dс · пауза %sс%s\n' "$((attempt + 1))" "$retry_attempts" "$kind" "$elapsed" "$delay" "$note" >&2
+    sleep "$delay" 2>/dev/null || true
+    attempt=$((attempt + 1))
+  done
+  if [ -z "$last_reason" ] && [ "$code" = "200" ]; then
     echo "check: $provider — ключ найден, сервер отвечает (модель $model)"
-    rm -f "$body_file"
+    rm -f "$body_file" "$header_file"
     prices_age_warning "$profile" "$provider"
+    BRIGADIER_PHASE=""
+    receipt_ok
+    brigadier_event check-ok
     return 0
   fi
   # Тело ответа сервера ключа не содержит; печатаем только тип ошибки
@@ -411,8 +910,18 @@ try:
 except Exception:
     print("ответ не JSON")
 ' "$body_file" 2>/dev/null)"
-  rm -f "$body_file"
-  echo "check: $provider — сервер ответил HTTP ${code:-000} ($reason)" >&2
+  rm -f "$body_file" "$header_file"
+  # Последняя причина и число сделанных попыток: повторов больше не будет
+  local fail
+  case "$last_reason" in
+    HTTP*) fail="сервер ответил ${last_reason} ($reason)" ;;
+    *) fail="сервер не ответил: ${last_reason:-ответа нет}" ;;
+  esac
+  fail="$fail; попыток: $attempt"
+  echo "check: $provider — $fail" >&2
+  BRIGADIER_PHASE=""
+  receipt_note "$fail"
+  brigadier_event check-failed --reason "$fail"
   return 1
 }
 
@@ -732,7 +1241,7 @@ emit_report() {
   python3 -I - "$@" <<'PY'
 import json, os, sys, time
 
-out_file, err_file, log_file, provider, tier, effort, mode, workdir, model, rc, started, cap_arg, cap_note, loop_arg, approved_arg, force_verdict, live_file = sys.argv[1:18]
+out_file, err_file, log_file, provider, tier, effort, mode, workdir, model, rc, started, cap_arg, cap_note, loop_arg, approved_arg, force_verdict, live_file, event_file = sys.argv[1:19]
 raw = open(out_file, encoding="utf-8", errors="replace").read().strip() if out_file and os.path.exists(out_file) else ""
 err = open(err_file, encoding="utf-8", errors="replace").read().strip() if err_file and os.path.exists(err_file) else ""
 try:
@@ -788,6 +1297,14 @@ try:
 except OSError as e:
     sys.stderr.write("журнал не записан: %s\n" % e)
 
+# Итог для события движка: оболочка читает файл и шлёт run-finished или run-failed
+if event_file:
+    try:
+        with open(event_file, "w", encoding="utf-8") as f:
+            json.dump({"verdict": verdict, "costUsd": None if real_cost is None else round(real_cost, 6)}, f, ensure_ascii=False)
+    except OSError as e:
+        sys.stderr.write("итог события не записан: %s\n" % e)
+
 print(result)
 print("---")
 print("исполнитель: провайдер=%s ступень=%s модель=%s уровень=%s режим=%s" % (provider, tier, model, effort, mode))
@@ -840,8 +1357,38 @@ finish_worktree() {
   echo "убрать после приёмки: git -C $repo worktree remove --force $wt && git -C $repo branch -D $branch && rm -f $diff_file"
 }
 
+# Заголовок коммита: первая непустая строка брифа без «Задача (write):», не длиннее 72 символов.
+# Режем по символам, а не байтам (cut -c на macOS рвёт UTF-8 посреди символа), и по границе слова.
+brief_title_from_file() {
+  python3 - "$1" <<'PY'
+import sys
+
+limit = 72
+prefix = "Задача (write):"
+line = ""
+try:
+    with open(sys.argv[1], encoding="utf-8", errors="replace") as handle:
+        for raw in handle:
+            if raw.strip():
+                line = raw.strip()
+                break
+except OSError:
+    line = ""
+if line.startswith(prefix):
+    line = line[len(prefix):].strip()
+line = " ".join(line.split())
+if len(line) > limit:
+    cut = line[:limit]
+    space = cut.rfind(" ")
+    if space > 0:
+        cut = cut[:space]
+    line = cut.rstrip(" ,;:—-")
+print(line or "задача исполнителя")
+PY
+}
+
 cmd_run() {
-  local provider="" tier="" effort="" mode="" dir="" budget="" brief="" base_ref=""
+  local provider="" tier="" effort="" mode="" dir="" budget="" brief="" base_ref="" target_dir=""
   local allow_main=0 owner_approved=0
   local -a bash_allow=()
   while [ $# -gt 0 ]; do
@@ -854,12 +1401,15 @@ cmd_run() {
       --base) base_ref="${2:-}"; shift 2 ;;
       --budget) budget="${2:-}"; shift 2 ;;
       --brief) brief="${2:-}"; shift 2 ;;
+      --target-dir) target_dir="${2:-}"; [ -n "$target_dir" ] || die "--target-dir: нужен путь"; shift 2 ;;
       --bash-allow) bash_allow+=("Bash(${2:-})"); shift 2 ;;
       --allow-main-tree) allow_main=1; shift ;;
       --owner-approved) owner_approved=1; shift ;;
       *) die "неизвестный аргумент: $1" ;;
     esac
   done
+  # Квитанция попытки run: каталог --dir (или текущий), даже если отказ случится ниже
+  receipt_begin run "$(canonical_dir "${dir:-.}")" ""
   # Замок ступени: strong — только с разрешением владельца в чате, и отказ раньше любых проверок и запусков
   if [ "$tier" = "strong" ] && [ "$owner_approved" -eq 0 ]; then
     die "strong запускается только с разрешения владельца: добавьте --owner-approved, когда владелец разрешил в чате"
@@ -870,12 +1420,14 @@ cmd_run() {
   command -v "$CLAUDE_BIN" >/dev/null 2>&1 || die "нет команды $CLAUDE_BIN"
 
   local profile model efforts cheap_model
-  profile="$(find_profile "$provider")" || exit 1
-  model="$(prof_get "$profile" "tiers.$tier.model")" || die "в профиле нет ступени «$tier»"
+  # find_profile считается в подоболочке: причина die оттуда не вернётся — записываем свою
+  profile="$(find_profile "$provider")" || { receipt_note "нет профиля провайдера «${provider}»"; exit 1; }
+  model="$(prof_get "$profile" "tiers.$tier.model")" || die "в профиле нет ступени «${tier}»"
+  RECEIPT_MODEL="$model"
   cheap_model="$(prof_get "$profile" tiers.cheap.model)" || die "в профиле нет tiers.cheap.model"
   efforts="$(prof_get "$profile" efforts)" || die "в профиле нет списка efforts"
   [ -n "$effort" ] || effort="$(prof_get "$profile" defaultEffort)" || die "не задан --effort и нет defaultEffort"
-  case ",$efforts," in *",$effort,"*) ;; *) die "уровень «$effort» не из списка провайдера: $efforts" ;; esac
+  case ",$efforts," in *",$effort,"*) ;; *) die "уровень «${effort}» не из списка провайдера: $efforts" ;; esac
   if [ -n "$budget" ]; then
     [[ "$budget" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "--budget — число в долларах, например 0.30"
   else
@@ -929,7 +1481,7 @@ cmd_run() {
   key="$(read_key "$profile")"
   if [ -z "$key" ]; then
     legacy_key_hint "$profile" "$provider" || true
-    die "ключ провайдера «$provider» не найден: worker.sh set-key $provider"
+    die "ключ провайдера «${provider}» не найден: worker.sh set-key $provider"
   fi
   base="$(prof_get "$profile" baseUrl)" || die "в профиле нет baseUrl"
 
@@ -938,14 +1490,13 @@ cmd_run() {
   local extra
   for extra in ${bash_allow[@]+"${bash_allow[@]}"}; do allowed="$allowed,$extra"; done
 
-  local out_file err_file brief_file
-  out_file="$(mktemp)"; err_file="$(mktemp)"
+  local out_file err_file brief_file event_file
+  out_file="$(mktemp)"; err_file="$(mktemp)"; event_file="$(mktemp)"
   if [ "$brief" = "-" ]; then brief_file="$(mktemp)"; cat >"$brief_file"; else brief_file="$brief"; fi
 
   # Первая строка брифа нужна для сообщения коммита; бриф со stdin после запуска уже удалён
   local brief_title
-  brief_title="$(sed -n '/[^[:space:]]/{p;q;}' "$brief_file" | cut -c1-100)"
-  [ -n "$brief_title" ] || brief_title="задача исполнителя"
+  brief_title="$(brief_title_from_file "$brief_file")"
 
   # Журнал хода: каталог и имя считаются заранее, штамп тот же, что у ветки worktree
   local LIVE_ROOT run_stamp live_file
@@ -962,7 +1513,7 @@ cmd_run() {
     # База worktree: --base, по умолчанию HEAD — основное дерево может стоять на чужой ветке
     [ -n "$base_ref" ] || base_ref="HEAD"
     git -C "$dir" rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null ||
-      die "в репозитории $dir нет ref «$base_ref»: worktree не от чего создавать"
+      die "в репозитории $dir нет ref «${base_ref}»: worktree не от чего создавать"
     wt_base="$(git -C "$dir" rev-parse --short "$base_ref^{commit}" 2>/dev/null)" || die "в репозитории $dir нет коммитов: нечего брать за основу worktree"
     # Штамп с суффиксом процесса общий с журналом хода: исполнители в одну секунду не совпадают именами
     wt_branch="$BRANCH_PREFIX/$run_stamp"
@@ -972,6 +1523,19 @@ cmd_run() {
     dir="$wt_path"
   fi
 
+  # Общий кэш сборки Cargo выбирается до старта модели: строка в stderr, путь уходит в окружение исполнителя
+  local extra_env_cargo=0
+  case "$(prof_get "$profile" extraEnv 2>/dev/null || true)" in *CARGO_TARGET_DIR=*) extra_env_cargo=1 ;; esac
+  cargo_cache_plan "$dir" "$target_dir" "$extra_env_cargo"
+  cargo_cache_print
+
+  # Аргументы проверены, worktree создан: модель стартует ниже, поэтому событие идёт до старта
+  # Id запуска — время и pid, тот же штамп, что у журнала хода и ветки worktree
+  local run_id="$run_stamp"
+  BRIGADIER_RUN_ID="$run_id"
+  brigadier_event run-started --run-id "$run_id" --mode "$mode" --model "$model" --effort "$effort"
+  BRIGADIER_PHASE=run
+
   local started claude_rc=-1 run_pid="" report_done=0
   started="$(date +%s)"
   # Снятие сигналом: сначала запись в журнал, затем гашение потомков
@@ -980,6 +1544,8 @@ cmd_run() {
     local sig="$1"
     # Повторный сигнал не должен прервать запись и уборку
     trap '' TERM INT HUP
+    # Квитанция снятия: если итог не успеет лечь в файл события, причина останется здесь
+    receipt_note "снят сигналом $sig"
     if [ "$report_done" -eq 1 ]; then exit "$((128 + sig))"; fi
     report_done=1
     # claude живёт в своей сессии, её pid записан в снимок: иначе потомок переживёт сигнал
@@ -1003,7 +1569,8 @@ cmd_run() {
     fi
     if [ -n "$claude_pid" ] && [ "$claude_pid" != "$$" ]; then kill -KILL -"$claude_pid" 2>/dev/null; fi
     emit_report "${out_file:-}" "${err_file:-}" "$log_file" "$provider" "$tier" "$effort" "$mode" "$dir" "$model" \
-      "$claude_rc" "${started:-$(date +%s)}" "${budget:-}" "${cap_note:-}" "$READ_LOOP_INPUT_TOKENS" "$owner_approved" "снят" "${live_file:-}" || true
+      "$claude_rc" "${started:-$(date +%s)}" "${budget:-}" "${cap_note:-}" "$READ_LOOP_INPUT_TOKENS" "$owner_approved" "снят" "${live_file:-}" "${event_file:-}" || true
+    run_event_outcome "${event_file:-}" "$run_id" "$model" "$effort" || true
     rm -f "${out_file:-}" "${err_file:-}"
     exit "$((128 + sig))"
   }
@@ -1011,6 +1578,7 @@ cmd_run() {
   trap 'on_signal 2' INT
   # Закрытый терминал или снятая фоновая задача шлют HUP: без ловушки обёртка умирала, а claude оставался
   trap 'on_signal 1' HUP
+  # Модель сейчас стартует: ошибки после этой точки — уже не «до старта модели»
   # Подмена сервера — только внутри этой подоболочки; ключ идёт через окружение, не через аргументы
   (
     cd "$dir" || exit 1
@@ -1032,6 +1600,8 @@ cmd_run() {
     while IFS='=' read -r name value; do
       [ -n "$name" ] && export "$name=$value"
     done < <(prof_get "$profile" extraEnv 2>/dev/null || true)
+    # Общий кэш Cargo сильнее extraEnv: профиль не должен задавать один кэш на все запуски
+    if [ -n "$CARGO_CACHE_PATH" ]; then export CARGO_TARGET_DIR="$CARGO_CACHE_PATH"; fi
     run_stream "$out_file" "$brief_file" "$err_file" "$profile" "$model" "$budget" "$CHARS_PER_TOKEN" "$KILL_GRACE_SEC" "$READ_LOOP_INPUT_TOKENS" "$NO_USAGE_SEC" "$live_file" \
       "$CLAUDE_BIN" -p --bare --no-session-persistence --output-format stream-json --verbose --model "$model" \
       --permission-mode dontAsk \
@@ -1050,8 +1620,9 @@ cmd_run() {
   if [ "$claude_rc" -ge 128 ]; then force="снят"; fi
   # Флаг ставится до записи: сигнал после этого не должен добавить вторую строку
   report_done=1
-  emit_report "$out_file" "$err_file" "$log_file" "$provider" "$tier" "$effort" "$mode" "$dir" "$model" "$claude_rc" "$started" "$budget" "$cap_note" "$READ_LOOP_INPUT_TOKENS" "$owner_approved" "$force" "$live_file"
+  emit_report "$out_file" "$err_file" "$log_file" "$provider" "$tier" "$effort" "$mode" "$dir" "$model" "$claude_rc" "$started" "$budget" "$cap_note" "$READ_LOOP_INPUT_TOKENS" "$owner_approved" "$force" "$live_file" "$event_file"
   local rc=$?
+  run_event_outcome "$event_file" "$run_id" "$model" "$effort"
   trap - TERM INT HUP
   rm -f "$out_file" "$err_file"
   if [ -n "$wt_path" ]; then finish_worktree "$wt_path" "$wt_branch" "$wt_base" "$brief_title" "$repo_root"; fi
@@ -1095,10 +1666,11 @@ gates_receipt_file() { printf '%s/brigadier-gates\n' "$(git -C "$1" rev-parse --
 tracked_dirty() { ! git -C "$1" diff --quiet HEAD -- 2>/dev/null; }
 
 cmd_gates() {
-  local dir=""
+  local dir="" arg_target=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --dir) dir="${2:-}"; shift 2 ;;
+      --target-dir) arg_target="${2:-}"; [ -n "$arg_target" ] || die "gates: --target-dir: нужен путь"; shift 2 ;;
       --) shift; break ;;
       *) die "gates: неизвестный ключ $1; команда гейтов идёт после --" ;;
     esac
@@ -1106,7 +1678,7 @@ cmd_gates() {
   [ -n "$dir" ] || die "gates: нужен --dir <worktree>"
   [ $# -gt 0 ] || die "gates: нужна команда гейтов после --"
   git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "gates: $dir не в git-репозитории"
-  local receipt tree head untracked rc=0
+  local receipt tree head untracked rc=0 cache_note
   receipt="$(gates_receipt_file "$dir")"
   rm -f "$receipt"
   if tracked_dirty "$dir"; then
@@ -1118,7 +1690,11 @@ cmd_gates() {
   if [ -n "$untracked" ]; then
     printf 'gates: неотслеживаемые файлы участвуют в гейтах, но не вольются:\n%s\n' "$untracked" >&2
   fi
-  (cd "$dir" && "$@") || rc=$?
+  # Каталог сборки Cargo выбирается до запуска гейтов: строка в stderr, путь — в квитанцию
+  cargo_cache_plan "$dir" "$arg_target" 0
+  cargo_cache_print
+  cache_note="$(cargo_cache_receipt)"
+  (cd "$dir" && { [ -z "$CARGO_CACHE_PATH" ] || export CARGO_TARGET_DIR="$CARGO_CACHE_PATH"; } && "$@") || rc=$?
   if [ "$rc" -ne 0 ]; then
     echo "gates: красные (код $rc) — отпечатка нет"
     return "$rc"
@@ -1127,8 +1703,12 @@ cmd_gates() {
     echo "gates: за время гейтов дерево изменилось — отпечатка нет, прогони заново" >&2
     return 1
   fi
-  printf 'tree=%s\nhead=%s\nat=%s\ncmd=%s\n' "$tree" "$head" "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >"$receipt"
-  echo "gates: зелёные, отпечаток ${tree:0:12} записан"
+  printf 'tree=%s\nhead=%s\nat=%s\ncmd=%s\ncache=%s\n' "$tree" "$head" "$(date '+%Y-%m-%d %H:%M:%S')" "$*" "$cache_note" >"$receipt"
+  if [ -n "$CARGO_CACHE_PATH" ]; then
+    echo "gates: зелёные, отпечаток ${tree:0:12} записан; cargo cache: $CARGO_CACHE_PATH"
+  else
+    echo "gates: зелёные, отпечаток ${tree:0:12} записан; cargo cache: не задан — ${CARGO_CACHE_NOTE:-нет причины}"
+  fi
 }
 
 cmd_merge() {
@@ -1156,10 +1736,11 @@ cmd_merge() {
 }
 
 main() {
-  [ $# -ge 1 ] || usage
+  [ $# -ge 1 ] || { show_help; exit 1; }
   local sub="$1"
   shift
   case "$sub" in
+    help|--help|-h) show_help; exit 0 ;;
     set-key) cmd_set_key "$@" ;;
     import-key) cmd_import_key "$@" ;;
     check) cmd_check "$@" ;;
@@ -1167,8 +1748,13 @@ main() {
     run) cmd_run "$@" ;;
     gates) cmd_gates "$@" ;;
     merge) cmd_merge "$@" ;;
-    *) usage ;;
+    *) echo "worker.sh: неизвестная команда «${sub}» — справка: worker.sh help" >&2; exit 1 ;;
   esac
 }
+
+# Квитанция пишется на любом выходе: die, обычный итог, сигнал; cmd_run свои ловушки ставит позже и сам
+trap 'receipt_on_exit' EXIT
+trap 'receipt_signal 2' INT
+trap 'receipt_signal 15' TERM
 
 main "$@"
