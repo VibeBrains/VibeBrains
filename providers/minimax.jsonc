@@ -26,6 +26,19 @@
 // (platform.minimax.io/docs/api-reference/text-anthropic-api, сверено 21.10.2026).
 // Рассуждение на OpenAI-маршруте приходит полем reasoning_content и уходит обратно им же.
 //
+// MiniMax-M4 (выпуск 03.12.2026; по сводке 04.12.2026 и 05.12.2026): 1M контекста, картинки на входе,
+// $0.80 / $3.10 за 1M, чтение кэша $0.05 на всём миллионном окне; пять уровней усилия low…max.
+// Входит во все платные тарифы M Plan (Go / Explore / Build), в бесплатный — нет; квота подписки
+// расходуется быстрее. Уровень по умолчанию и отключение рассуждения в сводке не названы — в профиле
+// оставлены high и запрет отключения, как у M3.1. Живьём поля протокола не проверялись.
+// MiniMax-M4-Highspeed (по сводке 18.12.2026): тот же M4 на 200+ ток/с (в 2–3 раза быстрее обычных 82),
+// ровно вдвое дороже — $1.60 / $6.20, чтение кэша $0.10; id указан для api.minimax.io по сводке 18.12.2026.
+// Вхождение Highspeed в M Plan в сводке не найдено. Выбор: Highspeed — для интерактивных сессий с большим
+// контекстом, M4 и M3.1 — для фоновых задач.
+// DeepSeek V4.1-Flash-1214 в подписке M Plan (по сводке 19.12.2026): вендор заявляет её на всех тарифах,
+// но точный id модели в API подписки в сводке не назван — записи нет, пока id не подтверждён.
+// Выбор: 1214 — для сложных агентных задач в подписке, M4/M3.1 — для фона, M4-Highspeed — для интерактива.
+//
 // ДОМЕН ПРИВЯЗАН К АККАУНТУ, а не к вашему местоположению: международный — api.minimax.io,
 // материковый Китай — api.minimax.cn (так в официальной инструкции вендора для Claude Code;
 // в клиентах и обсуждениях при этом широко ходит api.minimaxi.com — с лишней «i»). Ключ и
@@ -58,6 +71,15 @@
           { "id": "MiniMax-M3.1-Flash", "name": "MiniMax M3.1 Flash",
             "contextWindow": 1000000, "vision": true,
             "cost": { "input": 0.15, "output": 0.60, "cacheRead": 0.015 },
+            "reasoning": { "canTurnOff": false, "effort": ["low", "medium", "high", "xhigh", "max"] } },
+          // MiniMax-M4 и Highspeed — цены, окно и уровни по сводкам 04.12.2026, 05.12.2026 и 18.12.2026 (см. шапку).
+          { "id": "MiniMax-M4", "name": "MiniMax M4",
+            "contextWindow": 1000000, "vision": true,
+            "cost": { "input": 0.80, "output": 3.10, "cacheRead": 0.05 },
+            "reasoning": { "canTurnOff": false, "effort": ["low", "medium", "high", "xhigh", "max"] } },
+          { "id": "MiniMax-M4-Highspeed", "name": "MiniMax M4 Highspeed",
+            "contextWindow": 1000000, "vision": true,
+            "cost": { "input": 1.60, "output": 6.20, "cacheRead": 0.10 },
             "reasoning": { "canTurnOff": false, "effort": ["low", "medium", "high", "xhigh", "max"] } },
           // MiniMax-Text-01 — НЕ ПОДТВЕРЖДЕНА ВЕНДОРОМ (14.10.2026): ни в models-intro, ни в pricing-paygo, ни в
           // справочнике API её нет, ни как действующей, ни как снятой — запись может перестать работать без предупреждения.
@@ -125,6 +147,26 @@
             "contextWindow": 1000000,
             "vision": true,
             "cost": { "input": 0.15, "output": 0.60, "cacheRead": 0.015 },
+            "toolFormat": "anthropic",
+            "reasoning": { "canTurnOff": false, "effort": ["low", "medium", "high", "xhigh", "max"] }
+          },
+          {
+            // MiniMax-M4 и M4-Highspeed на Anthropic-маршруте: id и цены те же, что в OpenAI-маршруте
+            // (по сводкам 04.12.2026, 05.12.2026 и 18.12.2026); усилие уходит output_config.effort.
+            "id": "MiniMax-M4",
+            "name": "MiniMax M4 (Anthropic)",
+            "contextWindow": 1000000,
+            "vision": true,
+            "cost": { "input": 0.80, "output": 3.10, "cacheRead": 0.05 },
+            "toolFormat": "anthropic",
+            "reasoning": { "canTurnOff": false, "effort": ["low", "medium", "high", "xhigh", "max"] }
+          },
+          {
+            "id": "MiniMax-M4-Highspeed",
+            "name": "MiniMax M4 Highspeed (Anthropic)",
+            "contextWindow": 1000000,
+            "vision": true,
+            "cost": { "input": 1.60, "output": 6.20, "cacheRead": 0.10 },
             "toolFormat": "anthropic",
             "reasoning": { "canTurnOff": false, "effort": ["low", "medium", "high", "xhigh", "max"] }
           },
