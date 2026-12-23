@@ -15,7 +15,8 @@
 //   • "profiles" — что из скачанного собирается в диктовку на языке:
 //     "streaming" печатает черновой текст во время речи и сам находит конец фразы;
 //     "final" (необязательный) перекодирует каждую законченную фразу заново, точнее черновика.
-//     Виды моделей: "tone-ctc" и "transducer" — стриминговые, "nemo-ctc" — для итогового прохода.
+//     Виды моделей: "tone-ctc" и "transducer" — стриминговые, "nemo-ctc" и "cohere-transcribe" —
+//     для итогового прохода и разбора записи (у "cohere-transcribe" ещё поле "language").
 //     Поля модели — имена файлов внутри каталога ее архива.
 //   • "batch" — модели для разбора готовой записи (VibeIDE, /watch); диктовке не нужны.
 //   • Язык выбирается по коду из настроек: "ru…" → ru, остальное → en; «авто» — ru.
@@ -78,6 +79,18 @@
       "sizeBytes": 38077941,
       "files": ["model.int8.onnx", "tokens.txt"],
       "source": "https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models"
+    },
+    // Cohere Transcribe 2 Nano: официальный экспорт sherpa-onnx (Apache-2.0), 14 языков, русского
+    // среди них нет — только английский батч. Старшая Transcribe 2 (2B) в sherpa-onnx не экспортирована.
+    {
+      "id": "cohere-nano-en-int8",
+      "dir": "sherpa-onnx-cohere-transcribe-2.0-nano-int8",
+      "url": "https://github.com/VibeBrains/VibeIDE/releases/download/stt-models-v1/cohere-nano-int8.zip",
+      "sha256": "59dde33878ea06c8a1346f11563e67ba25dedd902fa59b976f62485577e17eea",
+      "sizeBytes": 590084088,
+      "files": ["cohere-encoder.int8.onnx", "cohere-decoder.int8.onnx", "tokens.txt"],
+      "license": "Apache-2.0",
+      "source": "https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models"
     }
   ],
   "profiles": {
@@ -101,6 +114,7 @@
   "batch": {
     "ru": { "kind": "nemo-ctc", "archive": "gigaam-v3-ctc-ru", "model": "model.int8.onnx", "tokens": "tokens.txt" },
     "en-small": { "kind": "nemo-ctc", "archive": "nemo-ctc-en-small", "model": "model.int8.onnx", "tokens": "tokens.txt" },
-    "en-medium": { "kind": "nemo-ctc", "archive": "nemo-ctc-en-medium", "model": "model.int8.onnx", "tokens": "tokens.txt" }
+    "en-medium": { "kind": "nemo-ctc", "archive": "nemo-ctc-en-medium", "model": "model.int8.onnx", "tokens": "tokens.txt" },
+    "en-cohere-nano": { "kind": "cohere-transcribe", "archive": "cohere-nano-en-int8", "encoder": "cohere-encoder.int8.onnx", "decoder": "cohere-decoder.int8.onnx", "tokens": "tokens.txt", "language": "en" }
   }
 }

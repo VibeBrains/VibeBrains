@@ -1674,9 +1674,11 @@
       "history": []
     },
     "voice/sttModels.jsonc": {
-      "version": 1,
-      "sha256": "877f49a20026aee683bb424259a7094ed600d44367239629828ae96e8f7dd690",
-      "history": []
+      "version": 2,
+      "sha256": "697fb2b080a981d6a1199250ee43fb1790490a3ea99e35f1c65f046dad5b4c96",
+      "history": [
+        "877f49a20026aee683bb424259a7094ed600d44367239629828ae96e8f7dd690"
+      ]
     },
     "workflows/demo.json": {
       "version": 1,
