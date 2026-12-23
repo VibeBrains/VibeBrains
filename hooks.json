@@ -69,6 +69,12 @@
     // Для моделей со склонностью к reward hacking (MiniMax M4, по сводке 17.12.2026) это независимая
     // перекрёстная проверка результата: вердикт выносит команда проекта, а не самооценка модели.
     { "event": "turnEnd", "command": "npm test --silent", "timeoutMs": 300000, "label": "перекрёстная проверка результата в конце хода", "active": false },
+    // turnEnd внешнего ACP-агента: если ход гостя оборвался сбоем провайдера, в stdin-JSON
+    // приходят failureClass (rateLimit, auth, serverError, network, timeout, unknown) и
+    // failureTimeoutMs; у следующего удачного хода после сбоя — recoveredAfter с тем же классом.
+    // Так агент сообщает, что сам восстановился после сбоя, и называет его класс
+    // (по сводке 17.12.2026: Hermes Agent 1.0.5/1.0.6 — восстановление после сбоя и понятные таймауты).
+    { "event": "turnEnd", "command": "f=$(jq -r '.failureClass // empty'); r=$(jq -r '.recoveredAfter // empty'); if [ -n \"$f\" ]; then echo \"сбой провайдера у гостя: $f\"; fi; if [ -n \"$r\" ]; then echo \"гость восстановился после: $r\"; fi; exit 0", "timeoutMs": 5000, "label": "класс сбоя провайдера у внешнего агента", "active": false },
     // pipelineStepEnd — гейт приёмки между шагами пайплайна (каскад «дешёвая модель, потом
     // дорогая»). В stdin-JSON приходят pipeline, step, role, model и answer — ответ шага,
     // обрезанный. Код выхода 0 = «черновик принят», и шаги с "escalation": true пропускаются;
