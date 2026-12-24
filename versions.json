@@ -583,10 +583,12 @@
       "vibeVersion": "1.0.0"
     },
     "rules/agent-discipline.mdc": {
-      "version": 1,
-      "sha256": "5714d1a1ff472eb5cc20d1637ce245fb2a8b89b10f94501118e3bc5ccf593608",
-      "history": [],
-      "vibeVersion": "1.0.0"
+      "version": 2,
+      "sha256": "eeb1780519db0e9ea45361375157eedf19b0c3d0c5ef1c97ecd76327ba8269f8",
+      "history": [
+        "5714d1a1ff472eb5cc20d1637ce245fb2a8b89b10f94501118e3bc5ccf593608"
+      ],
+      "vibeVersion": "1.1.0"
     },
     "rules/attentiveness.mdc": {
       "version": 2,
