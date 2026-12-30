@@ -9,11 +9,13 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -59,18 +61,60 @@ PROFILE_DIRS = [
 # Шумные каталоги: target/ у Rust — 154 ГБ, остальные тоже не код; в них не спускаемся
 BLOCKED_PARTS = {".env", ".git", ".license", ".ssh", "node_modules", "target", "dist", "build", ".venv", "__pycache__"}
 MAX_LISTED_FILES = 2000
+# SMAT: идентификаторы задачи и автора на доске — строгие регексы из общего контракта
+TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+AGENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+TOPIC_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+BOARD_NAME_RE = re.compile(r"^(?P<owner>[A-Za-z0-9_-]{1,40})__(?P<topic>[A-Za-z0-9][A-Za-z0-9._-]{0,80})\.md$")
+BOARD_NAMES_LIMIT = 200
+BOARD_LIST_CHARS = 30000
+BOARD_READ_CHARS = 40000
+BOARD_OFF = "ошибка инструмента: доска не подключена (нужен --task-id или --board)"
+BOARD_TOOLS = ("board_post", "board_list", "board_read")
+# Рекрутинг помощников-разведчиков (SMAT, этап 2): жёсткие пределы контракта
+RECRUIT_DEFAULT_MAX = 2
+RECRUIT_MAX_LIMIT = 3
+RECRUIT_TASK_LIMIT = 8000
+RECRUIT_FOCUS_LIMIT = 20
+RECRUIT_FOCUS_ITEM_LIMIT = 300
+RECRUIT_TIMEOUT_SEC = 900
+RECRUIT_STDOUT_CHARS = 30000
+RECRUIT_STDERR_CHARS = 1500
+RECRUIT_OFF = "ошибка инструмента: recruit_scout выключен (нужен --allow-recruit в режиме read)"
+RECRUIT_DEPTH_ERROR = "ошибка инструмента: лимит глубины рекрутинга (максимум 1 уровень помощников)"
+# Предел размера контекста при --resume: символы JSON messages, иначе новый запуск
+RESUME_MAX_CHARS_DEFAULT = 480000
 TOOLS = [
     {"type": "function", "function": {"name": "list_files", "description": "List files below a relative directory", "parameters": {"type": "object", "properties": {"path": {"type": "string", "default": "."}}, "required": []}}},
     {"type": "function", "function": {"name": "read_file", "description": "Read a UTF-8 text file; large files page through offset/limit (1-based lines)", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "offset": {"type": "integer", "default": 1}, "limit": {"type": "integer", "default": 0}}, "required": ["path"]}}},
     {"type": "function", "function": {"name": "search_files", "description": "Search a literal string in text files below a relative directory", "parameters": {"type": "object", "properties": {"path": {"type": "string", "default": "."}, "query": {"type": "string"}}, "required": ["query"]}}},
     {"type": "function", "function": {"name": "write_file", "description": "Replace a text file; only in write mode. With old_string replaces the exactly-one occurrence of old_string with content, else writes content as the whole file", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}, "old_string": {"type": "string"}}, "required": ["path", "content"]}}},
+    {"type": "function", "function": {"name": "board_post", "description": "Create or update own note <agent_id>__<topic>.md on the shared board; with old_string replaces the exactly-one occurrence, else writes the whole content", "parameters": {"type": "object", "properties": {"topic": {"type": "string"}, "content": {"type": "string"}, "old_string": {"type": "string"}}, "required": ["topic", "content"]}}},
+    {"type": "function", "function": {"name": "board_list", "description": "List shared board notes; with query returns matching lines as <name>: <line>", "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": []}}},
+    {"type": "function", "function": {"name": "board_read", "description": "Read a shared board note by full name <owner>__<topic>.md", "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}},
+    {"type": "function", "function": {"name": "recruit_scout", "description": "Recruit a read-only scout sub-worker for a narrow research task; only with --allow-recruit in read mode", "parameters": {"type": "object", "properties": {"task": {"type": "string"}, "focus_paths": {"type": "array", "items": {"type": "string"}}}, "required": ["task"]}}},
 ]
+RECRUIT_SYSTEM_OLD = "Работай сам, никому не делегируй."
+RECRUIT_SYSTEM_NEW = (
+    "Для чтения незнакомого кода можно звать помощников через recruit_scout в пределах лимита; "
+    "правки кода и итоговую проверку делай сам."
+)
+
 SYSTEM = """Ты внешний исполнитель Kimi-бригадира. Работай сам, никому не делегируй.
 Действуй инструментами, не выдумывай содержимое. Работай только в переданном каталоге.
 Не читай секреты, .env, .git, .license и ключи. Не коммить и не пушь.
 Большие файлы читай порциями read_file с offset/limit; точечные правки делай write_file с old_string (ровно одно вхождение).
 Если тест падает дважды по одной причине — остановись и опиши, не перебирай вариации.
 В конце дай короткий итог: сделано, проверено, не удалось."""
+
+
+
+def build_system(board, agent_id, allow_recruit):
+    """Системный текст для messages[0]: при рекрутинге снимаем запрет делегирования, иначе SYSTEM байт в байт."""
+    text = SYSTEM + (board_block(board, agent_id) if board is not None else "")
+    if allow_recruit:
+        text = text.replace(RECRUIT_SYSTEM_OLD, RECRUIT_SYSTEM_NEW)
+    return text
 
 
 def engine_binary():
@@ -416,7 +460,332 @@ def text_files(directory, limit=MAX_LISTED_FILES):
     return sorted(found)
 
 
-def call_tool(root, name, arguments, write):
+def atomic_write(path, text, mode=None):
+    """Атомарная запись файла: временный файл в том же каталоге и os.replace; временный — только свой."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        if mode is not None:
+            os.chmod(temp_name, mode)
+        os.replace(temp_name, path)
+    except BaseException:
+        try:
+            os.unlink(temp_name)
+        except OSError:
+            pass
+        raise
+
+
+def valid_task_id(value):
+    """Идентификатор задачи: регекс контракта и никакого «..»."""
+    return isinstance(value, str) and ".." not in value and bool(TASK_ID_RE.match(value))
+
+
+def valid_agent_id(value):
+    """Авторская область на доске: регекс контракта, без разделителя «__»."""
+    return isinstance(value, str) and "__" not in value and bool(AGENT_ID_RE.match(value))
+
+
+def valid_topic(value):
+    """Тема заметки: регекс контракта, без «..» и без разделителя «__»."""
+    return isinstance(value, str) and ".." not in value and "__" not in value and bool(TOPIC_RE.match(value))
+
+
+def valid_board_name(name):
+    """Полное имя заметки <owner>__<topic>.md: ровно один разделитель, без путей и «..»."""
+    if not isinstance(name, str) or "/" in name or "\\" in name or ".." in name:
+        return False
+    match = BOARD_NAME_RE.match(name)
+    if not match:
+        return False
+    owner, topic = match.group("owner"), match.group("topic")
+    return "__" not in owner and "__" not in topic
+
+
+def board_path(board, name):
+    """Путь заметки на доске: имя уже проверено, путь обязан остаться прямо в каталоге доски."""
+    root = canonical(board)
+    path = root / name
+    if canonical(path.parent) != root or not in_tree(root, path):
+        raise ValueError("путь вне каталога доски")
+    return path
+
+
+def clip_text(text, limit):
+    """Обрезка длинного ответа с пометкой."""
+    if len(text) <= limit:
+        return text
+    return text[:limit] + "\n[обрезано]"
+
+
+def board_block(board, agent_id):
+    """Блок инструкций доски для системного промпта: только при активной доске."""
+    return (
+        f"\n\nОбщая доска: {board}\n"
+        f"Твой agent_id: {agent_id}; свои заметки: <agent_id>__<topic>.md, то есть {agent_id}__<topic>.md.\n"
+        "Читать и искать можно любые заметки доски (board_list, board_read); создавать и править — только свои "
+        f"файлы с префиксом {agent_id}__. Короткие записи: контракт интерфейса, факт с путь:строка, решение. "
+        "Код — в репозиторий, не на доску."
+    )
+
+
+def board_post(board, agent_id, arguments):
+    """Создать или обновить свою заметку на доске атомарно, только в каталоге доски."""
+    topic = arguments.get("topic")
+    if not valid_topic(topic):
+        return f"ошибка инструмента: недопустимый topic заметки доски: {topic!r}"
+    name = f"{agent_id}__{topic}.md"
+    if not valid_board_name(name):
+        return f"ошибка инструмента: недопустимое имя заметки доски: {name}"
+    try:
+        target = board_path(board, name)
+    except ValueError as error:
+        return f"ошибка инструмента: {error}"
+    content = arguments.get("content")
+    if not isinstance(content, str):
+        return "ошибка инструмента: content должен быть строкой"
+    old = arguments.get("old_string")
+    if old is not None and target.is_file():
+        if not isinstance(old, str):
+            return "ошибка инструмента: old_string должен быть строкой"
+        current = target.read_text(errors="replace")
+        count = current.count(old)
+        if count != 1:
+            return f"ошибка инструмента: old_string встречается {count} раз, нужен ровно 1"
+        atomic_write(target, current.replace(old, content, 1))
+        return f"патч применён на доску: {name}"
+    atomic_write(target, content)
+    return f"записано на доску: {name}"
+
+
+def board_list(board, arguments):
+    """Список валидных заметок доски по имени; с query — совпавшие строки регистронезависимо."""
+    root = canonical(board)
+    try:
+        names = sorted(name for name in os.listdir(root) if valid_board_name(name))
+    except OSError:
+        names = []
+    names = names[:BOARD_NAMES_LIMIT]
+    query = arguments.get("query")
+    if not query:
+        return "\n".join(names) or "(пусто)"
+    needle = str(query).lower()
+    matches = []
+    for name in names:
+        try:
+            text = (root / name).read_text(errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if needle in line.lower():
+                matches.append(f"{name}: {line[:500]}")
+    return clip_text("\n".join(matches) or "(не найдено)", BOARD_LIST_CHARS)
+
+
+def board_read(board, arguments):
+    """Прочитать любую валидную заметку доски по полному имени, с лимитом длины."""
+    name = arguments.get("name")
+    if not valid_board_name(name):
+        return f"ошибка инструмента: недопустимое имя заметки доски: {name!r}"
+    try:
+        target = board_path(board, name)
+    except ValueError as error:
+        return f"ошибка инструмента: {error}"
+    try:
+        text = target.read_text(errors="replace")
+    except OSError as error:
+        return f"ошибка инструмента: заметка не прочитана: {error}"
+    return clip_text(text, BOARD_READ_CHARS)
+
+
+def recruit_child_id(agent_id, slot):
+    """agent_id ребёнка: первая часть (agent_id[:30] + "-s<slot>") без «__», валидный по регексу."""
+    base = re.sub(r"[^A-Za-z0-9_-]", "-", str(agent_id or "worker"))[:30]
+    while "__" in base:
+        base = base.replace("__", "-")
+    base = base or "worker"
+    candidate = f"{base}-s{slot}"
+    # Длина и регекс — по контракту: максимум 40 символов, «__» отсутствует
+    return candidate[:40]
+
+
+def recruit_slots_used(slots_dir):
+    """Число фактически занятых слотов slot-* на диске; нет каталога — ноль."""
+    if slots_dir is None:
+        return 0
+    try:
+        return sum(
+            1
+            for name in os.listdir(slots_dir)
+            if name.startswith("slot-") and (Path(slots_dir) / name).is_dir()
+        )
+    except OSError:
+        return 0
+
+
+def recruit_brief(task, focus_paths, board):
+    """Текст брифа помощника-разведчика на русском: read-only, доска, без вложенного рекрутинга."""
+    lines = [
+        "Ты — read-only помощник-разведчик основного исполнителя.",
+        "Код не меняй: у тебя режим read, запись (`write_file`) запрещена harness.",
+        "Не читай секреты, .env, .git, .license и ключи. Не коммить и не пушь.",
+        "",
+        "Задача:",
+        task,
+        "",
+    ]
+    if focus_paths:
+        lines.append("Пути для разведки (focus_paths):")
+        lines.extend(f"- {item}" for item in focus_paths)
+    else:
+        lines.append("Пути для разведки (focus_paths): не заданы — выбери сам по задаче.")
+    if board is not None:
+        lines.extend([
+            "",
+            f"Общая доска подключена: {board}",
+            "Подробные находки (интерфейсы, факты с `путь:строка`, выводы) сохрани через board_post своими заметками,",
+            "а в финальном ответе верни краткую сводку с указанием имён своих заметок на доске.",
+        ])
+    lines.extend(["", "Не нанимай помощников сам (технически закрыто глубиной окружения)."])
+    return "\n".join(lines) + "\n"
+
+
+def decode_output(value):
+    """Вывод из TimeoutExpired: bytes декодируем мягко, None — пустая строка."""
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode(errors="replace")
+    return str(value)
+
+
+def recruit_scout(root, arguments, recruit):
+    """Ограниченный Recruit: атомарный слот, бриф и дочерний процесс read-режима."""
+    if not recruit or not recruit.get("enabled"):
+        return RECRUIT_OFF
+    if int(recruit.get("depth") or 0) >= 1:
+        return RECRUIT_DEPTH_ERROR
+    # Валидация аргументов до занятия слота: неверный вызов не тратит лимит помощников
+    task = arguments.get("task")
+    if not isinstance(task, str):
+        return "ошибка инструмента: task должен быть непустой строкой"
+    task = task.strip()
+    if not task:
+        return "ошибка инструмента: task не должен быть пустым"
+    if len(task) > RECRUIT_TASK_LIMIT:
+        return f"ошибка инструмента: task длиннее {RECRUIT_TASK_LIMIT} символов"
+    if "focus_paths" in arguments:
+        focus_paths = arguments["focus_paths"]
+    else:
+        focus_paths = []
+    if not isinstance(focus_paths, list):
+        return "ошибка инструмента: focus_paths должен быть списком строк"
+    if len(focus_paths) > RECRUIT_FOCUS_LIMIT:
+        return f"ошибка инструмента: focus_paths длиннее {RECRUIT_FOCUS_LIMIT} элементов"
+    for item in focus_paths:
+        if not isinstance(item, str):
+            return "ошибка инструмента: focus_paths должен содержать только строки"
+        if len(item) > RECRUIT_FOCUS_ITEM_LIMIT:
+            return f"ошибка инструмента: элемент focus_paths длиннее {RECRUIT_FOCUS_ITEM_LIMIT} символов"
+    max_recruits = int(recruit.get("max_recruits") or RECRUIT_DEFAULT_MAX)
+    slots_dir = Path(recruit["slots_dir"])
+    try:
+        slots_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        return f"ошибка инструмента: каталог слотов не создан: {error}"
+    # Атомарное занятие слота: os.mkdir не имеет гонки, FileExistsError — слот уже занят
+    slot_dir = None
+    slot_num = None
+    for index in range(1, max_recruits + 1):
+        candidate = slots_dir / f"slot-{index}"
+        try:
+            os.mkdir(candidate)
+        except FileExistsError:
+            continue
+        except OSError as error:
+            return f"ошибка инструмента: слот помощника не занят: {error}"
+        slot_dir, slot_num = candidate, index
+        break
+    if slot_dir is None:
+        return f"ошибка инструмента: лимит помощников исчерпан (максимум {max_recruits} за задачу)"
+    board = recruit.get("board")
+    brief_path = slot_dir / "brief.md"
+    try:
+        atomic_write(brief_path, recruit_brief(task, focus_paths, board))
+    except OSError as error:
+        return f"ошибка инструмента: бриф помощника не записан: {error}"
+    key = str(recruit.get("key") or "")
+    cmd = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "run",
+        "--mode", "read",
+        "--dir", str(root),
+        "--model", recruit["model"],
+        "--effort", recruit["effort"],
+        "--brief", str(brief_path),
+    ]
+    if board is not None:
+        cmd += ["--board", str(board), "--agent-id", recruit_child_id(recruit.get("agent_id"), slot_num)]
+    # Копия окружения: секрет и глубина только в env дочернего процесса, глобальный os.environ не трогаем
+    env = os.environ.copy()
+    env["BRIGADIER_RECRUIT_DEPTH"] = "1"
+    env["BRIGADIER_WORKER"] = "1"
+    env["BRIGADIER_WORKER_DEEPSEEK_KEY"] = key
+    try:
+        result = subprocess.run(
+            cmd,
+            cwd=str(root),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=RECRUIT_TIMEOUT_SEC,
+        )
+    except subprocess.TimeoutExpired as error:
+        text = f"ошибка инструмента: помощник превысил лимит времени {RECRUIT_TIMEOUT_SEC}с (таймаут)"
+        out_tail = decode_output(error.stdout)[-RECRUIT_STDERR_CHARS:]
+        err_tail = decode_output(error.stderr)[-RECRUIT_STDERR_CHARS:]
+        if out_tail:
+            text += f"\nstdout (хвост): {out_tail}"
+        if err_tail:
+            text += f"\nstderr (хвост): {err_tail}"
+        if key:
+            text = text.replace(key, "***")
+        return text
+    stdout = result.stdout or ""
+    if not stdout:
+        text = "(пустой ответ)"
+    elif len(stdout) > RECRUIT_STDOUT_CHARS:
+        text = "…показан хвост…\n" + stdout[-RECRUIT_STDOUT_CHARS:]
+    else:
+        text = stdout
+    if result.returncode != 0:
+        stderr = (result.stderr or "")[-RECRUIT_STDERR_CHARS:]
+        text += f"\nstderr (хвост): {stderr}\nкод возврата: {result.returncode}"
+    # Страховка от случайной печати ключа ребёнком
+    if key:
+        text = text.replace(key, "***")
+    return text
+
+
+def call_tool(root, name, arguments, write, board=None, agent_id=None, recruit=None):
+    # Рекрутинг помощника: отдельный инструмент, не завязанный на safe_path репозитория
+    if name == "recruit_scout":
+        return recruit_scout(canonical(root), arguments, recruit)
+    # Инструменты доски живут отдельно от safe_path репозитория и работают в обоих режимах
+    if name in BOARD_TOOLS:
+        if board is None:
+            return BOARD_OFF
+        if name == "board_post":
+            if not valid_agent_id(agent_id):
+                return f"ошибка инструмента: недопустимый agent_id: {agent_id!r}"
+            return board_post(board, agent_id, arguments)
+        if name == "board_list":
+            return board_list(board, arguments)
+        return board_read(board, arguments)
     # Одна каноническая форма для разрешённого каталога и всех возвращаемых путей
     root = canonical(root)
     path = safe_path(root, arguments.get("path", "."))
@@ -566,27 +935,202 @@ def summary_line(model, effort, tokens_in, tokens_out, cost, seconds):
     )
 
 
+def resolve_state_dir(configured):
+    """Корень состояния: флаг, env BRIGADIER_WORKER_STATE, иначе ~/.cache/brigadier-worker/state."""
+    raw = configured or os.environ.get("BRIGADIER_WORKER_STATE") or str(
+        Path.home() / ".cache" / "brigadier-worker" / "state"
+    )
+    return canonical(Path(os.path.expanduser(str(raw))))
+
+
+def resume_max_chars():
+    """Предел размера контекста при --resume из env, иначе умолчание контракта."""
+    try:
+        return int(os.environ.get("BRIGADIER_RESUME_MAX_CHARS", str(RESUME_MAX_CHARS_DEFAULT)))
+    except (TypeError, ValueError):
+        return RESUME_MAX_CHARS_DEFAULT
+
+
+def ensure_board_outside_root(board, root):
+    """Доска не должна совпадать с рабочим каталогом и лежать внутри него."""
+    board_canonical, root_canonical = canonical(board), canonical(root)
+    try:
+        board_canonical.relative_to(root_canonical)
+    except ValueError:
+        return
+    raise ValueError(f"доска не должна лежать внутри рабочего каталога: {board_canonical}")
+
+
 def run(args):
     source = canonical(args.dir)
-    worktree = branch = None
     profile = load_profile()
     root = source
+    # Id запуска — время и pid, штамп того же вида, что у worker.sh; он же agent_id по умолчанию
+    run_id = time.strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
+    task_id = getattr(args, "task_id", None)
+    resume = bool(getattr(args, "resume", False))
+    agent_id = getattr(args, "agent_id", None)
+    board = None
+    task_dir = meta_path = transcript_path = None
+    session_word = "новая"
+    branch = base_sha = None
+    brief = ""
+    messages = None
+    saved_transcript = {"text": None}
+    allow_recruit = bool(getattr(args, "allow_recruit", False))
+    max_recruits = getattr(args, "max_recruits", RECRUIT_DEFAULT_MAX)
+    recruit_slots = None
+
+    def save_transcript():
+        """Атомарная запись транскрипта (messages) после хода и в finally; секретов не хранит."""
+        if transcript_path is None or messages is None:
+            return
+        text = json.dumps(messages, ensure_ascii=False)
+        if text == saved_transcript["text"]:
+            return
+        atomic_write(transcript_path, text, mode=0o600)
+        saved_transcript["text"] = text
+
     try:
-        root, branch, base_sha = prepare_worktree(source, args.base, profile) if args.mode == "write" else (source, None, None)
-        root = canonical(root)
+        # Валидация рекрутинга — всегда и до prepare_worktree и до HTTP
+        if isinstance(max_recruits, bool) or not isinstance(max_recruits, int) or not (
+            1 <= max_recruits <= RECRUIT_MAX_LIMIT
+        ):
+            raise ValueError(
+                f"недопустимый --max-recruits: {max_recruits!r} (нужно целое от 1 до {RECRUIT_MAX_LIMIT})"
+            )
+        if allow_recruit:
+            if args.mode != "read":
+                raise ValueError("--allow-recruit разрешён только с --mode read")
+            depth_raw = os.environ.get("BRIGADIER_RECRUIT_DEPTH")
+            if depth_raw not in (None, "", "0"):
+                raise ValueError(
+                    "помощники не могут нанимать помощников (BRIGADIER_RECRUIT_DEPTH уже задана)"
+                )
+        if task_id is not None and not valid_task_id(task_id):
+            raise ValueError(f"недопустимый --task-id: {task_id!r}")
+        if resume and not task_id:
+            raise ValueError("--resume требует --task-id")
+        if agent_id is not None and not valid_agent_id(agent_id):
+            raise ValueError(f"недопустимый --agent-id: {agent_id!r}")
+        if getattr(args, "board", None) is not None:
+            board = canonical(Path(os.path.expanduser(str(args.board))))
+        if task_id is not None:
+            state_dir = resolve_state_dir(getattr(args, "state_dir", None))
+            task_dir = state_dir / "tasks" / task_id
+            meta_path = task_dir / "meta.json"
+            transcript_path = task_dir / "transcript.json"
+        meta = None
+        if resume:
+            if not meta_path.is_file():
+                raise ValueError(f"нет meta.json для возобновления: {meta_path}")
+            if not transcript_path.is_file():
+                raise ValueError(f"нет transcript.json для возобновления: {transcript_path}")
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                saved_messages = json.loads(transcript_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                raise ValueError(f"файлы сессии не читаются: {error}") from None
+            if not isinstance(meta, dict):
+                raise ValueError("meta.json невалиден")
+            if meta.get("mode") != args.mode:
+                raise ValueError(f"режим не совпадает с сессией: {args.mode} != {meta.get('mode')}")
+            saved_root = meta.get("root")
+            if not saved_root or not Path(saved_root).is_dir():
+                raise ValueError(f"рабочий каталог сессии не существует: {saved_root!r}")
+            root = canonical(saved_root)
+            branch = meta.get("branch") or None
+            base_sha = meta.get("base_sha") or None
+            if args.mode == "write" and (branch is None or base_sha is None):
+                raise ValueError("meta.json неполон для write: нужны branch и base_sha")
+            if not isinstance(saved_messages, list) or not saved_messages:
+                raise ValueError("transcript.json невалиден")
+            size = len(json.dumps(saved_messages, ensure_ascii=False))
+            limit = resume_max_chars()
+            if size > limit:
+                raise ValueError(
+                    f"контекст сессии переполнен: {size} символов больше {limit}; "
+                    "нужен новый запуск без --resume со сводкой"
+                )
+            if agent_id is None and valid_agent_id(meta.get("agent_id")):
+                agent_id = meta["agent_id"]
+            if board is None and meta.get("board"):
+                board = canonical(Path(str(meta["board"])))
+            session_word = "возобновлена"
+            messages_history = saved_messages
+        else:
+            if args.mode == "write":
+                root, branch, base_sha = prepare_worktree(source, args.base, profile)
+            else:
+                root, branch, base_sha = source, None, None
+            root = canonical(root)
+            messages_history = None
+        if board is None and task_id is not None:
+            board = canonical(task_dir / "board")
+        if board is not None:
+            board = canonical(board)
+            # Проверка до создания каталога: отказ не оставляет артефактов внутри рабочего корня
+            ensure_board_outside_root(board, root)
+            board.mkdir(parents=True, exist_ok=True)
+            board = canonical(board)
+            ensure_board_outside_root(board, root)
+        if agent_id is None:
+            agent_id = run_id
+        if not valid_agent_id(agent_id):
+            raise ValueError(f"недопустимый agent_id: {agent_id!r}")
         brief = sys.stdin.read() if args.brief == "-" else Path(args.brief).read_text()
         key = key_from_store()
+        recruit = None
+        if allow_recruit:
+            # Слоты и брифы помощников — строго ВНЕ worktree, в каталоге состояния
+            if task_dir is not None:
+                recruit_slots = task_dir / "recruit-slots"
+            else:
+                recruit_slots = (
+                    resolve_state_dir(getattr(args, "state_dir", None))
+                    / "recruit-runs" / run_id / "slots"
+                )
+            recruit = {
+                "enabled": True,
+                "max_recruits": max_recruits,
+                "slots_dir": recruit_slots,
+                "depth": 0,
+                "effort": args.effort,
+                "model": args.model,
+                "key": key,
+                "agent_id": agent_id,
+                "board": board,
+            }
+        system = build_system(board, agent_id, allow_recruit)
+        if resume:
+            # messages[0] — свежий system, в конец — дельта-бриф продолжения
+            messages = messages_history
+            messages[0] = {"role": "system", "content": system}
+            messages.append({"role": "user", "content": "Продолжение твоей сессии (Wake), дельта-бриф:\n" + brief})
+        else:
+            messages = [
+                {"role": "system", "content": system},
+                {"role": "user", "content": f"Каталог работы: текущий корень.\nРежим: {args.mode}.\nБриф:\n{brief}"},
+            ]
+        if task_id is not None and not resume:
+            task_dir.mkdir(parents=True, exist_ok=True)
+            meta_data = {
+                "root": str(root),
+                "branch": branch or "",
+                "base_sha": base_sha or "",
+                "board": str(board) if board is not None else "",
+                "agent_id": agent_id,
+                "mode": args.mode,
+            }
+            atomic_write(meta_path, json.dumps(meta_data, ensure_ascii=False, indent=2), mode=0o600)
     except BaseException as error:
         # До старта модели: state сессии не меняется, событие не шлём, но квитанция попытки остаётся
         reason = f"снят сигналом {SIGNAL_STATE['number']}" if SIGNAL_STATE["number"] else str(error)
         write_receipt("run", "failed", reason, args.model, source)
         raise
-    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": f"Каталог работы: текущий корень.\nРежим: {args.mode}.\nБриф:\n{brief}"}]
     total = {"prompt_tokens": 0, "completion_tokens": 0, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 0}
     usage_seen = False
     started = time.monotonic()
-    # Id запуска — время и pid, штамп того же вида, что у worker.sh
-    run_id = time.strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
     event("run-started", "--run-id", run_id, "--mode", args.mode, "--model", args.model, "--effort", args.effort, cwd=source)
     verdict = "успех"
     failure = None
@@ -619,16 +1163,19 @@ def run(args):
             else:
                 print(f"ход {turn}: ответ", file=sys.stderr, flush=True)
             if not calls:
+                save_transcript()
                 print(message.get("content") or "(пустой ответ)")
                 break
             for call in calls:
                 name = call["function"]["name"]
                 try:
                     arguments = json.loads(call["function"].get("arguments") or "{}")
-                    result = call_tool(root, name, arguments, args.mode == "write")
+                    result = call_tool(root, name, arguments, args.mode == "write", board, agent_id, recruit)
                 except Exception as error:
                     result = f"ошибка инструмента: {error}"
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
+            # Транскрипт сохраняется после каждого хода: обрыв не теряет историю
+            save_transcript()
         else:
             raise RuntimeError(f"достигнут предел {MAX_TURNS} ходов")
         if args.mode == "write":
@@ -658,6 +1205,11 @@ def run(args):
                 keep_aborted_write(root, branch, base_sha, brief_title(brief), last_answer)
             except BaseException as artifact_error:
                 print(f"worktree: финализация после обрыва не удалась: {artifact_error}", file=sys.stderr)
+        # Транскрипт сохраняется и при обрыве/сигнале, чтобы сессию можно было продолжить
+        try:
+            save_transcript()
+        except Exception as transcript_error:
+            print(f"транскрипт не записан: {transcript_error}", file=sys.stderr)
         # Снятие сигналом приходит SystemExit мимо except: итог и причину задаёт сигнал
         if SIGNAL_STATE["number"]:
             verdict = "ошибка"
@@ -670,6 +1222,7 @@ def run(args):
             miss = tokens_in
         cost = cost_of(profile, args.model, hit, miss, tokens_out) if usage_seen else None
         cheap_model = ((profile.get("tiers") or {}).get("cheap") or {}).get("model")
+        recruits_used = recruit_slots_used(recruit_slots) if allow_recruit else 0
         line = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "provider": "deepseek",
@@ -682,6 +1235,11 @@ def run(args):
             "seconds": int(time.monotonic() - started), "verdict": verdict, "partial": verdict != "успех",
             "readLoop": False, "ownerApproved": False,
         }
+        if allow_recruit:
+            line["recruitsUsed"] = recruits_used
+        if task_id is not None:
+            line["taskId"] = task_id
+            line["resumed"] = resume
         write_log(profile, log_file(profile), line)
         write_receipt("run", "ok" if verdict == "успех" else "failed", failure, args.model, source)
         if verdict == "успех":
@@ -689,6 +1247,13 @@ def run(args):
                 event("run-finished", "--run-id", run_id, "--model", args.model, "--effort", args.effort, "--cost", str(line["costUsd"]), cwd=source)
             else:
                 event("run-finished", "--run-id", run_id, "--model", args.model, "--effort", args.effort, cwd=source)
+        # Строки SMAT рядом с итогом: task-id/session и путь активной доски
+        if task_id is not None:
+            print(f"task-id: {task_id}; session: {task_id} ({session_word})")
+        if board is not None:
+            print(f"board: {board}")
+        if allow_recruit:
+            print(f"рекруты: использовано {recruits_used} из {max_recruits}")
         # Итоговая строка: стоимость в форме worker.sh, токены числами вход/выход
         print(summary_line(args.model, args.effort, tokens_in, tokens_out, line["costUsd"], time.monotonic() - started))
 
@@ -763,6 +1328,48 @@ def build_parser():
         help=(
             "усилие рассуждения reasoning_effort "
             "(допустимо: low|high|max; по умолчанию: high)"
+        ),
+    )
+    parser.add_argument(
+        "--task-id",
+        default=None,
+        help="идентификатор задачи для сессии и доски (метка [A-Za-z0-9][A-Za-z0-9._-]{0,63} без «..»)",
+    )
+    parser.add_argument(
+        "--state-dir",
+        default=None,
+        help="корень состояния сессий; по умолчанию env BRIGADIER_WORKER_STATE или ~/.cache/brigadier-worker/state",
+    )
+    parser.add_argument(
+        "--agent-id",
+        default=None,
+        help="авторская область на доске (метка [A-Za-z0-9_-]{1,40} без «__»; по умолчанию run_id)",
+    )
+    parser.add_argument(
+        "--board",
+        default=None,
+        help="каталог общей доски; по умолчанию <task_dir>/board при --task-id, без него доска выключена",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="продолжить сессию --task-id из сохранённых meta.json и transcript.json",
+    )
+    parser.add_argument(
+        "--allow-recruit",
+        action="store_true",
+        help=(
+            "разрешить нанимать read-only помощников-разведчиков (только с --mode read; "
+            "env BRIGADIER_RECRUIT_DEPTH не задана или 0)"
+        ),
+    )
+    parser.add_argument(
+        "--max-recruits",
+        type=int,
+        default=RECRUIT_DEFAULT_MAX,
+        help=(
+            f"максимум помощников-разведчиков за задачу/запуск, целое от 1 до {RECRUIT_MAX_LIMIT} "
+            f"(по умолчанию: {RECRUIT_DEFAULT_MAX})"
         ),
     )
     return parser

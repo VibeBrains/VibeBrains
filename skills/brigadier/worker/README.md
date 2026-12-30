@@ -19,7 +19,8 @@
 - `worker.ps1` — Windows (не прогнан: на машине автора нет PowerShell)
 - `providers/<имя>.json` — профиль провайдера; сейчас `deepseek.json`
 - `zcode_key.sh` — свой ключ DeepSeek для клиента (macOS, см. «Свой ключ DeepSeek по модели сессии (ZCode)»))
-- `test_kimi_worker.py`, `test_cargo_cache.sh`, `test_help.sh` — проверки исполнителя (`python3 -m unittest worker/test_kimi_worker.py`, `bash worker/test_cargo_cache.sh`, `bash worker/test_help.sh`)
+- `test_kimi_worker.py`, `test_worker_session.sh`, `test_cargo_cache.sh`, `test_help.sh` — проверки исполнителя (`python3 -m unittest worker/test_kimi_worker.py`, `bash worker/test_worker_session.sh`, `bash worker/test_cargo_cache.sh`, `bash worker/test_help.sh`)
+- `test_worker_session.sh` — проверка Wake и общей доски в `worker.sh` без сети и без настоящего `claude`: подменный `claude` через `BRIGADIER_WORKER_CLAUDE` и провайдер-пустышка
 
 ## Справка
 
@@ -81,7 +82,8 @@ Id запуска — время и pid, тот же штамп, что у жу�
 
 ## Журнал Kimi
 
-`kimi_worker.py` пишет тот же `runs.jsonl` с теми же полями, что `worker.sh`: `ts`, провайдер, ступень, модель, уровень, режим, каталог, токены, `costUsd`, `costKnown`, `costExact`, `capUsd`, `claudeCounterUsd`, секунды, итог, `partial`, `readLoop`, `ownerApproved`
+`kimi_worker.py` пишет тот же `runs.jsonl` с теми же полями, что `worker.sh`: `ts`, провайдер, ступень, модель, уровень, режим, каталог, токены, `costUsd`, `costKnown`, `costExact`, `capUsd`, `claudeCounterUsd`, секунды, итог, `partial`, `readLoop`, `ownerApproved`; плюс `taskId` и `resumed` при `--task-id`, `recruitsUsed` при `--allow-recruit`
+Поля `parentRunId` в журнале `kimi_worker.py` нет: строка помощника-разведчика — отдельная строка без `taskId` и `resumed`
 Путь тот же: `BRIGADIER_WORKER_LOG` → `logFile` профиля → `~/.cache/brigadier-worker/runs.jsonl`
 Стоимость — по `usage` ответа API и `prices` профиля `providers/deepseek.json`; `usage` в ответе нет — `costUsd: null`, `costKnown: false`
 
@@ -309,6 +311,103 @@ Cargo.toml нет — поведение прежнее, переменная н
 Секреты (ключи, токены, пароли, `.env`) и чужие данные в бриф и в каталог исполнителя не попадают: всё, что он читает, уходит провайдеру
 Код, в том числе приватных репозиториев, отдавать можно; проект закрывается для исполнителя только строкой «Исполнитель: выкл» в проектном правиле `brigadier`
 
+## Wake: продолжение сессии исполнителя (доработка без холодного перечитывания)
+
+Флаги `run` у обоих инструментов: `--task-id <id>` — сессия задачи и её доска сохраняются в состоянии; `--state-dir <dir>` (умолчание `BRIGADIER_WORKER_STATE` или `~/.cache/brigadier-worker/state`) — корень состояния, всегда вне рабочего дерева; `--resume` — продолжить сохранённую сессию, а не начинать с нуля
+`--resume` без `--task-id` и `--resume` без сохранённой сессии — отказ до запуска модели
+Формат `--task-id`: латиница, цифры, точка, дефис, подчёркивание, первая буква или цифра, до 64 знаков, без «..»; формат `--agent-id`: `[A-Za-z0-9_-]` до 40 знаков, без «__»
+Каталог задачи: `<state-dir>/tasks/<task-id>/`; режим файлов состояния — только владельцу (`0600`)
+
+Что хранится и как продолжается:
+- `worker.sh`: `meta.json` с полями `session_id`, `workdir`, `branch`, `base_ref`, `board`, `agent_id`
+  Первый запуск создаёт сессию `claude` через `--session-id <uuid>`, `--resume` передаёт `--resume <session_id>` и работает в сохранённом `workdir`; новый worktree и ветка не создаются
+  `--resume` в `--mode write` подхватывает сохранённые ветку и базу (`base_ref`), `--resume` в `--mode read` работает в сохранённом `workdir`
+  К брифу при `--resume` скрипт дописывает напоминание, что это продолжение (Wake), бриф — дельта, неизменившиеся файлы перечитывать не нужно, и путь доски
+  Своего лимита на размер истории у `worker.sh` нет: предел — окно контекста самой `claude`; переполнение лечится новым запуском без `--resume` со сводкой сделанного
+- `kimi_worker.py`: `meta.json` с полями `root`, `branch`, `base_sha`, `board`, `agent_id`, `mode` и `transcript.json` — JSON `messages`
+  `transcript.json` переписывается атомарно после каждого хода и в `finally`, в том числе при обрыве и сигнале: сессию можно продолжить после сбоя
+  `--resume` грузит `meta.json` и `transcript.json`, переиспользует сохранённые `root`, `branch`, `base_sha` и дописывает в конец `messages` сообщение «Продолжение твоей сессии (Wake), дельта-бриф: …»
+  Лимит истории — `BRIGADIER_RESUME_MAX_CHARS` (умолчание 480000 символов JSON `messages`); больше лимита — отказ «контекст сессии переполнен… нужен новый запуск без --resume со сводкой»
+
+Пример `worker.sh` — первый запуск с полным брифом и доработка после ревью:
+```
+worker.sh run --provider deepseek --tier cheap --effort high --mode write --dir <repo> --brief brief-1.md --task-id fix-123
+worker.sh run --provider deepseek --tier cheap --effort high --mode write --dir <repo> --brief delta-2.md --task-id fix-123 --resume
+```
+
+Пример `kimi_worker.py`:
+```
+kimi_worker.py run --mode write --dir <repo> --brief brief-1.md --task-id fix-123
+kimi_worker.py run --mode write --dir <repo> --brief delta-2.md --task-id fix-123 --resume
+```
+
+Дельта-бриф — только что не так по ревью и что поправить, без повтора исходного контекста
+В конце вывода: `task-id: <id>` и `session: <id> (новая|возобновлена)` (`worker.sh` печатает `session: <uuid>`, `kimi_worker.py` — `task-id: <id>; session: <id> (…)`); при активной доске — строка `board: <путь>`
+
+Отказ без API (до запроса к провайдеру и до создания ветки):
+- `worker.sh`: нет `meta.json` («нет сохранённой сессии задачи»), `meta.json` неполон или сохранённый `workdir` не существует («meta.json задачи «…» неполон или повреждён»), невалидный `--task-id` или `--agent-id`, доска или слоты помощников внутри рабочего каталога
+  Режим в `meta.json` `worker.sh` не хранит и не сверяет: `--mode` при `--resume` задаёт поведение запуска
+- `kimi_worker.py`: нет `meta.json` или `transcript.json`, файлы не читаются или невалидны, другой `--mode`, чем в сохранённой сессии, несуществующий `root`, для `write` не хватает `branch`/`base_sha`, контекст больше `BRIGADIER_RESUME_MAX_CHARS`
+
+Повторный первый запуск с тем же `--task-id` без `--resume` старую сессию не продолжает, а создаёт новую и перезаписывает состояние задачи
+Без `--task-id` всё по-старому: `worker.sh` запускает `claude` с `--no-session-persistence`, `kimi_worker.py` не пишет `meta.json`/`transcript.json`, доска по умолчанию выключена
+
+## Общая доска параллельного пакета
+
+`--board <каталог>` — каталог общей доски, `--agent-id <slug>` — имя исполнителя на доске
+По умолчанию доска: явный `--board`; при `--resume` — сохранённая в `meta.json`; при `--task-id` — `<каталог задачи>/board`; без `--task-id` и без `--board` доска выключена
+Доска обязана лежать вне рабочего корня и worktree: `worker.sh` проверяет путь доски против `--dir` и созданного worktree, `kimi_worker.py` — против `root` до создания каталога; отказ — код 1, каталог доски не создаётся
+Слоты помощников-разведчиков тоже лежат вне рабочего дерева — в корне состояния
+
+Заметки и права:
+- Заметка — плоский `.md` прямо в каталоге доски, имя `<owner>__<topic>.md`: `owner` — `agent_id` (`[A-Za-z0-9_-]` до 40 знаков, без `__`), `topic` — `[A-Za-z0-9][A-Za-z0-9._-]` до 80 знаков, без `__` и без «..»
+- Читать и искать можно все заметки, создавать и править — только свои с префиксом `<agent-id>__`; код идёт в репозиторий, на доске — короткие записи: контракт интерфейса, факт с `путь:строка`, решение
+- `worker.sh`: доска подключается к `claude` через `--add-dir <доска>`, инструменты те же Read/Edit/Write, список allowed/denied не ослабляется; ограничение чужого префикса — дисциплина системного промпта и брифа, `--add-dir` технически даёт доступ ко всему каталогу доски
+- `kimi_worker.py`: инструменты `board_post`, `board_list`, `board_read`; `board_post` всегда пишет только `<agent_id>__<topic>.md` и отвергает чужой префикс и выход из каталога доски — запись физически ограничена своим префиксом; доска доступна в обоих режимах, `board_list` отдаёт до 200 имён и до 30000 символов совпадений (строка до 500 символов), `board_read` — до 40000 символов
+- Без подключённой доски инструменты `kimi_worker.py` отвечают строкой «доска не подключена»; в `worker.sh` блок доски в системный промпт не добавляется
+
+Пример пары исполнителей с одним `--board` вне worktree и разными `--agent-id`:
+```
+BOARD=/tmp/brigadier-board-pair
+worker.sh run --provider deepseek --tier cheap --effort high --mode write --dir <repo> \
+  --brief a.md --task-id pair-a --board "$BOARD" --agent-id zayac &
+worker.sh run --provider deepseek --tier cheap --effort high --mode write --dir <repo> \
+  --brief b.md --task-id pair-b --board "$BOARD" --agent-id volk &
+wait
+```
+Для `kimi_worker.py` — те же `--board` и `--agent-id` с `run --mode write --dir <repo> --brief …`; каждая сторона получает свой worktree и ветку
+
+Workflow «контракт параллельной пары»:
+1. В брифе исполнителя A: свою заметку `contract__api.md` опубликовать до правок — сигнатуры, имена файлов, формат данных; факты — с `путь:строка`
+2. В брифе исполнителя B: до старта прочитать заметки напарника с доски (`board_list`/`board_read` в `kimi_worker.py`, Read в `worker.sh`), расхождения записать в свою заметку и в отчёт
+3. По ходу оба обновляют только свои заметки, чужие не правят, ссылаются на имя и строку
+4. Бригадир при приёмке читает доску как второе свидетельство после диффа и гейтов
+
+## Ограниченный Recruit для разведки (`--allow-recruit`)
+
+`--allow-recruit` — разрешить исполнителю нанимать read-only помощников-разведчиков: только с `--mode read` и только на верхнем уровне (`BRIGADIER_RECRUIT_DEPTH` пустая или `0`, иначе отказ до запуска)
+`--max-recruits <N>` — целое от 1 до 3, умолчание 2; проверяется всегда, даже без `--allow-recruit`
+Помощник только читает: в обоих инструментах дочерний запуск идёт с `--mode read` и без `--allow-recruit`; помощники не нанимают помощников — глубина максимум 1 (`BRIGADIER_RECRUIT_DEPTH=1` в окружении ребёнка)
+Лимит — атомарные слоты `slot-1…slot-N` в корне состояния вне рабочего дерева (`mkdir` в `worker.sh`, `os.mkdir` в `kimi_worker.py`): занятый слот не переиспользуется, лишний вызов получает отказ
+Каталог слотов: при `--task-id` — `<каталог задачи>/recruit-slots` (в обоих инструментах), без `--task-id` — `<state-dir>/recruit-runs/<штамп>/slots` (`worker.sh`) или `<state-dir>/recruit-runs/<run_id>/slots` (`kimi_worker.py`); при `--task-id` слоты живут всю задачу, новый запуск той же задачи без новых слотов помощников не получит
+
+Чем механизм отличается:
+- `worker.sh`: нативного `Agent`/`Task` в `--bare` нет (они остаются в denied), поэтому помощник вызывается подкомандой `worker.sh scout` через Bash
+  `run --allow-recruit` сам добавляет в `allowed` два паттерна `Bash(bash <путь>/worker.sh scout *)` и `Bash(<путь>/worker.sh scout *)` — отдельный `--bash-allow` не нужен; в системный промпт добавляется команда `scout`, лимит и снятие запрета делегирования
+  `worker.sh scout --dir <репозиторий> --task "<задание>" [--focus "<пути>"] [--effort low|high]` проверяет окружение родителя (`BRIGADIER_RECRUIT_ALLOW=1`, `BRIGADIER_RECRUIT_PARENT`, `BRIGADIER_RECRUIT_SLOTS_DIR`, `BRIGADIER_MAX_RECRUITS`, `BRIGADIER_RECRUIT_DEPTH=0`), `--dir` — git-репозиторий, `--task` — не пустой и до 8000 символов, уровень по умолчанию `low` (из списка профиля `deepseek`)
+  Занимает слот, пишет `slot-N/brief.md` (режим `0600`), запускает `worker.sh run --provider deepseek --tier cheap --effort <уровень> --mode read --dir <репозиторий> --brief <brief>` без `--allow-recruit` и без `--task-id`, с `BRIGADIER_RECRUIT_DEPTH=1` и `BRIGADIER_PARENT_RUN_ID=<штамп родителя>`; ключ в аргументы не передаётся, дочерний запуск берёт его штатно
+  Родителю в stdout — хвост ответа помощника до 30000 символов и строка `расход помощника: $…`; доска помощнику в `worker.sh` не передаётся (дочерний запуск без `--board` и `--task-id`)
+- `kimi_worker.py`: инструмент модели `recruit_scout` (`task` — до 8000 символов, `focus_paths` — список до 20 строк, элемент до 300 символов); неверные аргументы отвергаются до занятия слота
+  Запускает дочерний `kimi_worker.py run --mode read --dir <root> --model <модель родителя> --effort <уровень родителя> --brief <brief>` с новой изолированной сессией (без `--task-id`), ключ — только через env `BRIGADIER_WORKER_DEEPSEEK_KEY` (в argv его нет, в выводе и тайм-ауте заменяется на `***`), `BRIGADIER_RECRUIT_DEPTH=1`; тайм-аут помощника — 900 с
+  Если у родителя есть доска, помощнику передаются `--board` и `--agent-id <agent_id>-s<slot>`; бриф просит складывать подробные находки через `board_post` и назвать имена заметок в ответе
+  Ответ ребёнка возвращается инструментом родителю: stdout (хвост до 30000 символов), при ненулевом коде — stderr (хвост до 1500 символов) и код возврата; тайм-аут — ошибка инструмента строкой, ход родителя продолжается
+
+Вывод и метрика «цена принятого merge с доработками»:
+- `worker.sh` в конце печатает `рекруты: использовано N из M` и `расход рекрутов: $X` — сумма `costUsd` строк журнала с `parentRunId`, равным штампу родителя
+- `kimi_worker.py` печатает `рекруты: использовано N из M`; строки `расход рекрутов` у него нет, стоимость помощника — в его собственной строке журнала и в итоговой строке ответа, возвращённой родителю
+- В `runs.jsonl` у родительской строки с `--task-id` есть `taskId` и `resumed` (`false` — первый запуск, `true` — доработка), с `--allow-recruit` — `recruitsUsed` (число занятых слотов на диске); у строки помощника в `worker.sh` — `parentRunId` и нет `taskId`; в `kimi_worker.py` связи `parentRunId` в журнале нет — строка помощника отдельная, без `taskId` и `resumed`
+- Цена задачи с доработками: сумма `costUsd` всех строк журнала с одним `taskId` (первый запуск и `resumed: true`) плюс стоимость помощников (`расход рекрутов` в `worker.sh`, строки помощников по времени и каталогу в `kimi_worker.py`); `resumed` показывает число доработок без холодного перечитывания, `recruitsUsed` — сколько разведчиков наняли
+
 ## Исполнитель не удаляет файлы
 
 `rm` в режиме write запрещён, на Windows — ещё `del` и `Remove-Item`: удалить файл исполнитель не может
@@ -317,8 +416,9 @@ Cargo.toml нет — поведение прежнее, переменная н
 
 ## Журнал
 
-Одна JSON-строка на запуск: время, провайдер, ступень, модель, уровень, режим, каталог, токены, `costUsd`, `costKnown`, `costExact`, `capUsd`, `claudeCounterUsd`, секунды, итог, `partial`, `readLoop`, `ownerApproved`
+Одна JSON-строка на запуск: время, провайдер, ступень, модель, уровень, режим, каталог, токены, `costUsd`, `costKnown`, `costExact`, `capUsd`, `claudeCounterUsd`, секунды, итог, `partial`, `readLoop`, `ownerApproved`; с этапа SMAT — `taskId`, `resumed`, `recruitsUsed`, `parentRunId`
 `costUsd` — реальная стоимость по ценам профиля (`null`, если в профиле нет `prices` или в потоке не было `usage`), `costKnown` — был ли вообще счёт по потоку (`false` при `costUsd: null`), `costExact` — точная она или оценка (оборванный запуск), `capUsd` — действовавший потолок, `claudeCounterUsd` — счётчик `claude`, только для справки, `readLoop` — вход перевалил порог без единого вызова записи (признак чтения по кругу), `ownerApproved` — был ли флаг `--owner-approved`
+Новые поля появляются только в своих случаях: `taskId` — запуск с `--task-id`; `resumed` — продолжение `--resume` вместе с `taskId` (`false` у первого запуска, `true` у доработки); `recruitsUsed` — запуск с `--allow-recruit`, число фактически занятых слотов помощников; `parentRunId` — строка помощника-разведчика, штамп родительского запуска (`worker.sh`)
 Текста брифа в журнале нет
 
 Снятый запуск: SIGTERM или SIGINT процессу `worker.sh` (или его потомкам) пишется строкой с `verdict` «снят», `partial: true`, токенами и ценой на момент снятия
@@ -407,3 +507,10 @@ Cargo.toml нет — поведение прежнее, переменная н
 - Скрипты требуют `python3` (разбор JSON) и `curl` (для `check`)
 - `gates` и `merge` есть только в `worker.sh`: в `worker.ps1` их нет, на Windows вливание пока идёт без отпечатка гейтов
 - Ключ не передаётся ни в аргументах `claude`, ни в аргументах `curl`: заголовок идёт в `curl` конфигом через stdin
+- Wake не экономит KV cache провайдера: при длинной истории каждый ход заново отправляет её целиком; сессия дешевле холодного перечитывания файлов, но не бесплатна
+  В `kimi_worker.py` размер истории жёстко ограничен `BRIGADIER_RESUME_MAX_CHARS` (480000 символов) — переполнение отказ, нужен новый запуск без `--resume` со сводкой; в `worker.sh` своего лимита нет, предел — окно контекста `claude`
+- Wake `worker.sh` привязан к жизненному циклу worktree: `--resume` отказывает, если сохранённый `workdir` удалён; в `kimi_worker.py` так же отвергается несуществующий `root` — уборка worktree закрывает сессию
+- Доска — плоские заметки без блокировок и срока годности: чужие находки устаревают по мере правок напарника; перед использованием читать свежие заметки и перепроверять `путь:строка`, а не принимать заметку за истину
+  В `worker.sh` запись в чужой префикс ограничена только дисциплиной промпта (`--add-dir` даёт доступ ко всему каталогу доски); физически префикс ограничен только в `kimi_worker.py` (`board_post`)
+- Помощники-разведчики read-only: годятся для разведки и сводок, но не для параллельной правки одного кода; правка остаётся за основным исполнителем в одном worktree
+- Слоты рекрутинга не освобождаются: лимит `--max-recruits` считается на задачу (`--task-id`) или запуск, повторный запуск той же задачи с `--allow-recruit` без свободных слотов помощников не получит

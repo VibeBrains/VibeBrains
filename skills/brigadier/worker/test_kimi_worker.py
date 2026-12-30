@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -727,6 +728,725 @@ class HelpTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("справка", result.stderr)
         self.assertIn("help", result.stderr)
+
+
+class BoardToolsTest(unittest.TestCase):
+    """Общая доска: плоские заметки <owner>__<topic>.md, правка только своих, чтение любых."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="kimi-board-root-"))
+        self.addCleanup(shutil.rmtree, self.root, True)
+        (self.root / "code.txt").write_text("код\n", encoding="utf-8")
+        self.outside = Path(tempfile.mkdtemp(prefix="kimi-board-out-"))
+        self.addCleanup(shutil.rmtree, self.outside, True)
+        self.board = self.outside / "board"
+        self.board.mkdir()
+        (self.outside / "meta.json").write_text("{}", encoding="utf-8")
+
+    def post(self, topic, content, old_string=None, write=False, agent="alpha"):
+        arguments = {"topic": topic, "content": content}
+        if old_string is not None:
+            arguments["old_string"] = old_string
+        return kimi_worker.call_tool(
+            self.root, "board_post", arguments, write, board=self.board, agent_id=agent
+        )
+
+    def test_post_creates_own_note_and_read_reads_own_and_foreign(self):
+        result = self.post("api", "контракт: foo() -> int\n")
+        self.assertIn("alpha__api.md", result)
+        note = self.board / "alpha__api.md"
+        self.assertEqual(note.read_text(encoding="utf-8"), "контракт: foo() -> int\n")
+        self.assertEqual(
+            kimi_worker.call_tool(self.root, "board_read", {"name": "alpha__api.md"}, False, board=self.board),
+            "контракт: foo() -> int\n",
+        )
+        # Чужая заметка, созданная напрямую в каталоге доски, читается своим инструментом
+        (self.board / "beta__facts.md").write_text("beta: факт\n", encoding="utf-8")
+        self.assertEqual(
+            kimi_worker.call_tool(self.root, "board_read", {"name": "beta__facts.md"}, False, board=self.board),
+            "beta: факт\n",
+        )
+
+    def test_old_string_replaces_exactly_one_and_failure_keeps_file(self):
+        self.post("sol", "alpha beta\n")
+        result = self.post("sol", "gamma", old_string="beta")
+        self.assertIn("патч", result)
+        self.assertEqual((self.board / "alpha__sol.md").read_text(encoding="utf-8"), "alpha gamma\n")
+        broken = self.post("sol", "x", old_string="нет-такого")
+        self.assertIn("ошибка", broken)
+        self.assertEqual((self.board / "alpha__sol.md").read_text(encoding="utf-8"), "alpha gamma\n")
+
+    def test_bad_topic_is_rejected_and_nothing_written_outside_board(self):
+        for topic in ("../evil", "a/b", "x__y", "..", "a..b"):
+            with self.subTest(topic=topic):
+                result = self.post(topic, "плохо")
+                self.assertIn("ошибка", result)
+        self.assertEqual(list(self.board.iterdir()), [])
+        self.assertEqual([p.name for p in self.outside.iterdir()], ["board", "meta.json"])
+        self.assertEqual([p.name for p in self.root.iterdir()], ["code.txt"])
+
+    def test_read_rejects_traversal_and_foreign_paths(self):
+        for name in ("../meta.json", "alpha__x.md/../../meta.json", "/etc/hosts", "beta__a..b.md", "a/b__c.md", "bad.txt"):
+            with self.subTest(name=name):
+                result = kimi_worker.call_tool(
+                    self.root, "board_read", {"name": name}, False, board=self.board
+                )
+                self.assertIn("ошибка", result)
+
+    def test_list_finds_valid_notes_and_filters_query(self):
+        (self.board / "alpha__api.md").write_text("контракт интерфейса\n", encoding="utf-8")
+        (self.board / "beta__facts.md").write_text("Первая строка\nNeedle здесь\n", encoding="utf-8")
+        (self.board / "garbage.txt").write_text("мусор\n", encoding="utf-8")
+        (self.board / "bad__name__x.md").write_text("мусор\n", encoding="utf-8")
+        listing = kimi_worker.call_tool(self.root, "board_list", {}, False, board=self.board)
+        self.assertEqual(listing.splitlines(), ["alpha__api.md", "beta__facts.md"])
+        found = kimi_worker.call_tool(self.root, "board_list", {"query": "needle"}, False, board=self.board)
+        self.assertEqual(found, "beta__facts.md: Needle здесь")
+        self.assertEqual(
+            kimi_worker.call_tool(self.root, "board_list", {"query": "нет-совпадений"}, False, board=self.board),
+            "(не найдено)",
+        )
+
+    def test_board_disabled_returns_error_string_without_raising(self):
+        for name, arguments in (
+            ("board_post", {"topic": "x", "content": "y"}),
+            ("board_read", {"name": "alpha__x.md"}),
+            ("board_list", {}),
+        ):
+            with self.subTest(name=name):
+                result = kimi_worker.call_tool(self.root, name, arguments, False)
+                self.assertIn("доска не подключена", result)
+                self.assertIsInstance(result, str)
+
+    def test_post_works_in_read_mode_while_write_file_stays_forbidden(self):
+        result = self.post("note", "из режима чтения\n", write=False)
+        self.assertIn("alpha__note.md", result)
+        self.assertEqual((self.board / "alpha__note.md").read_text(encoding="utf-8"), "из режима чтения\n")
+        with self.assertRaises(ValueError):
+            kimi_worker.call_tool(
+                self.root, "write_file", {"path": "new.txt", "content": "нельзя\n"}, False,
+                board=self.board, agent_id="alpha",
+            )
+        self.assertFalse((self.root / "new.txt").exists())
+
+
+class SmatRunBase(unittest.TestCase):
+    """Общая обвязка запусков run: мок request, свои каталоги состояния и журналов."""
+
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="kimi-smat-"))
+        self.addCleanup(shutil.rmtree, self.base, True)
+        self.repo = self.base / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.email", "worker@example.invalid")
+        self.git("config", "user.name", "worker test")
+        self.git("config", "commit.gpgsign", "false")
+        (self.repo / "a.txt").write_text("alpha\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        self.state = self.base / "state"
+        self.worktrees = self.base / "worktrees"
+        self.receipts = self.base / "vibememory"
+        self.request_mock = None
+
+    def git(self, *args):
+        result = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def invoke(self, argv, responses, brief="бриф", extra_env=None):
+        env = {
+            "VIBEMEMORY_DIR": str(self.receipts),
+            "BRIGADIER_WORKER_LOG": str(self.base / "runs.jsonl"),
+            "BRIGADIER_WORKER_WORKTREES": str(self.worktrees),
+            # Верхний уровень рекрутинга: глубина не задана; тесты этапа 2 переопределяют явно
+            "BRIGADIER_RECRUIT_DEPTH": "",
+        }
+        if extra_env:
+            env.update(extra_env)
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch.dict(os.environ, env))
+        stack.enter_context(mock.patch.object(kimi_worker, "key_from_store", return_value="test-key"))
+        self.request_mock = stack.enter_context(
+            mock.patch.object(kimi_worker, "request", side_effect=responses)
+        )
+        stack.enter_context(mock.patch.object(kimi_worker, "event"))
+        stack.enter_context(mock.patch.object(sys, "argv", ["kimi_worker.py", "run", *argv]))
+        stack.enter_context(mock.patch.object(sys, "stdin", io.StringIO(brief)))
+        out, err = io.StringIO(), io.StringIO()
+        stack.enter_context(contextlib.redirect_stdout(out))
+        stack.enter_context(contextlib.redirect_stderr(err))
+        try:
+            kimi_worker.main()
+        finally:
+            stack.close()
+        return out.getvalue(), err.getvalue()
+
+
+class SmatValidationTest(SmatRunBase):
+    """Неверные --task-id/--agent-id и доска внутри рабочего каталога падают ДО request."""
+
+    def test_invalid_task_id_fails_before_request(self):
+        for value in ("../x", "a/b", ".hidden", "a..b", ""):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    self.invoke(
+                        ["--mode", "read", "--dir", str(self.repo), "--task-id", value,
+                         "--state-dir", str(self.state)],
+                        [],
+                    )
+                self.request_mock.assert_not_called()
+
+    def test_invalid_agent_id_fails_before_request(self):
+        for value in ("a__b", "a b", "", "bad!", "x" * 41):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    self.invoke(
+                        ["--mode", "read", "--dir", str(self.repo), "--agent-id", value,
+                         "--board", str(self.base / "board")],
+                        [],
+                    )
+                self.request_mock.assert_not_called()
+
+    def test_board_inside_working_root_is_rejected_before_request(self):
+        inside = self.repo / "board"
+        for value in (str(inside), str(self.repo)):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    self.invoke(
+                        ["--mode", "read", "--dir", str(self.repo), "--board", value],
+                        [],
+                    )
+                self.request_mock.assert_not_called()
+        # Отказ до создания каталога: артефактов внутри репозитория не осталось
+        self.assertFalse(inside.exists())
+
+
+def tool_turn(*calls):
+    """Ответ модели с вызовами инструментов: пары (имя, аргументы)."""
+    return {
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": f"call{index}",
+                        "type": "function",
+                        "function": {"name": name, "arguments": json.dumps(arguments, ensure_ascii=False)},
+                    }
+                    for index, (name, arguments) in enumerate(calls, 1)
+                ],
+            },
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+        }]
+    }
+
+
+def text_turn(text="готово"):
+    return {
+        "choices": [{
+            "message": {"role": "assistant", "content": text},
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+        }]
+    }
+
+
+class WakeTest(SmatRunBase):
+    """Wake: transcript.json и meta.json, продолжение сессии без новой ветки и накопленный дифф."""
+
+    def wake_args(self, task_id="t1", resume=False):
+        argv = [
+            "--mode", "write", "--dir", str(self.repo), "--task-id", task_id,
+            "--state-dir", str(self.state), "--board", str(self.base / "board"),
+            "--agent-id", "alpha",
+        ]
+        if resume:
+            argv.append("--resume")
+        return argv
+
+    def capturing(self, responses):
+        """Мок request со снимком messages на момент каждого вызова: список мутирует по ходу."""
+        queue = list(responses)
+        seen = []
+
+        def fake_request(key, model, messages, effort):
+            seen.append(json.loads(json.dumps(messages, ensure_ascii=False)))
+            outcome = queue.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        return fake_request, seen
+
+    def first_responses(self):
+        return [
+            tool_turn(
+                ("write_file", {"path": "b.txt", "content": "new\n"}),
+                ("board_post", {"topic": "note", "content": "доска\n"}),
+            ),
+            text_turn("готово"),
+        ]
+
+    def test_first_run_saves_transcript_meta_and_branch(self):
+        out, _err = self.invoke(self.wake_args(), self.first_responses(), brief="первый бриф")
+        self.assertEqual(self.request_mock.call_count, 2)
+        task_dir = self.state / "tasks" / "t1"
+        transcript = task_dir / "transcript.json"
+        meta_path = task_dir / "meta.json"
+        self.assertTrue(transcript.is_file())
+        self.assertTrue(meta_path.is_file())
+        # Права transcript строго 0600
+        self.assertEqual(stat.S_IMODE(os.stat(transcript).st_mode), 0o600)
+        saved = json.loads(transcript.read_text(encoding="utf-8"))
+        self.assertIsInstance(saved, list)
+        self.assertEqual(saved[0]["role"], "system")
+        self.assertEqual(saved[1]["role"], "user")
+        self.assertTrue(any(m.get("tool_calls") for m in saved if m.get("role") == "assistant"))
+        self.assertTrue(any("записано на доску" in m.get("content", "") for m in saved if m.get("role") == "tool"))
+        self.assertEqual(saved[-1]["content"], "готово")
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        self.assertEqual(set(meta), {"root", "branch", "base_sha", "board", "agent_id", "mode"})
+        self.assertEqual(meta["agent_id"], "alpha")
+        self.assertEqual(meta["mode"], "write")
+        self.assertEqual(meta["board"], str((self.base / "board").resolve()))
+        self.assertRegex(meta["branch"], r"^brigadier/kimi-")
+        self.assertEqual(len(meta["base_sha"]), 40)
+        self.assertTrue(Path(meta["root"]).is_dir())
+        self.assertTrue((Path(meta["root"]) / "b.txt").is_file())
+        self.assertEqual((self.base / "board" / "alpha__note.md").read_text(encoding="utf-8"), "доска\n")
+        self.assertIn("task-id: t1; session: t1 (новая)", out)
+        self.assertIn(f"board: {(self.base / 'board').resolve()}", out)
+        branches = self.git("branch", "--list", "brigadier/kimi-*").splitlines()
+        self.assertEqual(len(branches), 1)
+
+    def test_resume_reuses_worktree_and_accumulates_diff(self):
+        self.invoke(self.wake_args(), self.first_responses(), brief="первый бриф")
+        meta = json.loads((self.state / "tasks" / "t1" / "meta.json").read_text(encoding="utf-8"))
+        responses = [
+            tool_turn(("write_file", {"path": "a.txt", "old_string": "alpha", "content": "beta"})),
+            text_turn("продолжил"),
+        ]
+        fake_request, seen = self.capturing(responses)
+        with mock.patch.object(
+            kimi_worker, "prepare_worktree", wraps=kimi_worker.prepare_worktree
+        ) as prepare:
+            out, _err = self.invoke(
+                self.wake_args(resume=True), fake_request, brief="дельта-бриф: поправь a.txt"
+            )
+            prepare.assert_not_called()
+        self.assertEqual(len(self.git("branch", "--list", "brigadier/kimi-*").splitlines()), 1)
+        sent = seen[0]
+        self.assertEqual(sent[0]["role"], "system")
+        self.assertIn("Общая доска", sent[0]["content"])
+        self.assertEqual(sent[-1]["role"], "user")
+        self.assertIn("Продолжение твоей сессии (Wake)", sent[-1]["content"])
+        self.assertIn("дельта-бриф: поправь a.txt", sent[-1]["content"])
+        # История прошлого запуска в контексте: старый бриф и вызовы инструментов
+        self.assertTrue(any(m.get("role") == "user" and "первый бриф" in m.get("content", "") for m in sent))
+        self.assertTrue(any(m.get("role") == "assistant" and m.get("tool_calls") for m in sent))
+        self.assertEqual(sent[1], {
+            "role": "user",
+            "content": f"Каталог работы: текущий корень.\nРежим: write.\nБриф:\nпервый бриф",
+        })
+        patch = Path(str(meta["root"]) + ".diff").read_text(encoding="utf-8")
+        # Дифф от исходного base_sha: и правка первого запуска, и правка продолжения
+        self.assertIn("+new", patch)
+        self.assertIn("+beta", patch)
+        self.assertIn("task-id: t1; session: t1 (возобновлена)", out)
+
+    def test_resume_without_transcript_fails_before_request(self):
+        task_dir = self.state / "tasks" / "t2"
+        task_dir.mkdir(parents=True)
+        (task_dir / "meta.json").write_text(json.dumps({
+            "root": str(self.repo), "branch": "", "base_sha": "",
+            "board": "", "agent_id": "alpha", "mode": "read",
+        }), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.invoke(
+                ["--mode", "read", "--dir", str(self.repo), "--resume",
+                 "--task-id", "t2", "--state-dir", str(self.state)],
+                [],
+            )
+        self.request_mock.assert_not_called()
+
+    def test_resume_context_overflow_fails_before_request(self):
+        task_dir = self.state / "tasks" / "t3"
+        task_dir.mkdir(parents=True)
+        (task_dir / "meta.json").write_text(json.dumps({
+            "root": str(self.repo), "branch": "", "base_sha": "",
+            "board": "", "agent_id": "alpha", "mode": "read",
+        }), encoding="utf-8")
+        (task_dir / "transcript.json").write_text(json.dumps([
+            {"role": "system", "content": "система"},
+            {"role": "user", "content": "я" * 500},
+        ], ensure_ascii=False), encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            self.invoke(
+                ["--mode", "read", "--dir", str(self.repo), "--resume",
+                 "--task-id", "t3", "--state-dir", str(self.state)],
+                [],
+                extra_env={"BRIGADIER_RESUME_MAX_CHARS": "100"},
+            )
+        self.request_mock.assert_not_called()
+        self.assertIn("переполнен", str(caught.exception))
+
+    def test_resume_mode_mismatch_fails_before_request_and_branch(self):
+        task_dir = self.state / "tasks" / "t4"
+        task_dir.mkdir(parents=True)
+        (task_dir / "meta.json").write_text(json.dumps({
+            "root": str(self.repo), "branch": "", "base_sha": "",
+            "board": "", "agent_id": "alpha", "mode": "read",
+        }), encoding="utf-8")
+        (task_dir / "transcript.json").write_text(json.dumps([
+            {"role": "system", "content": "система"},
+            {"role": "user", "content": "бриф"},
+        ], ensure_ascii=False), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.invoke(
+                ["--mode", "write", "--dir", str(self.repo), "--resume",
+                 "--task-id", "t4", "--state-dir", str(self.state)],
+                [],
+            )
+        self.request_mock.assert_not_called()
+        self.assertEqual(self.git("branch", "--list", "brigadier/kimi-*").strip(), "")
+
+    def test_exception_on_second_turn_keeps_transcript_and_resume_continues(self):
+        board = self.base / "board"
+        argv = [
+            "--mode", "read", "--dir", str(self.repo), "--task-id", "t5",
+            "--state-dir", str(self.state), "--board", str(board), "--agent-id", "alpha",
+        ]
+        with self.assertRaises(RuntimeError):
+            self.invoke(
+                argv,
+                [tool_turn(("board_post", {"topic": "t", "content": "x"})), RuntimeError("сбой сети")],
+                brief="бриф до сбоя",
+            )
+        transcript = self.state / "tasks" / "t5" / "transcript.json"
+        self.assertTrue(transcript.is_file())
+        saved = json.loads(transcript.read_text(encoding="utf-8"))
+        self.assertTrue(any("записано на доску" in m.get("content", "") for m in saved if m.get("role") == "tool"))
+        self.assertFalse(any(m.get("content") == "сбой сети" for m in saved))
+        fake_request, seen = self.capturing([text_turn("после возобновления")])
+        out, _err = self.invoke(argv + ["--resume"], fake_request, brief="дельта")
+        self.assertEqual(self.request_mock.call_count, 1)
+        sent = seen[0]
+        self.assertEqual(sent[0]["role"], "system")
+        self.assertTrue(any("записано на доску" in m.get("content", "") for m in sent if m.get("role") == "tool"))
+        self.assertEqual(sent[-1]["role"], "user")
+        self.assertIn("Продолжение твоей сессии (Wake)", sent[-1]["content"])
+        self.assertIn("дельта", sent[-1]["content"])
+        final = json.loads(transcript.read_text(encoding="utf-8"))
+        self.assertEqual(final[-1]["content"], "после возобновления")
+        self.assertIn("session: t5 (возобновлена)", out)
+
+
+class RecruitTest(SmatRunBase):
+    """Ограниченный Recruit (этап 2): слоты, бриф, дочерний процесс read-режима, секрет только в env."""
+
+    KEY = "sk-recruit-secret-key-123"
+
+    def recruit(self, **overrides):
+        data = {
+            "enabled": True,
+            "max_recruits": 2,
+            "slots_dir": self.base / "slots",
+            "depth": 0,
+            "effort": "high",
+            "model": kimi_worker.DEFAULT_MODEL,
+            "key": self.KEY,
+            "agent_id": "alpha",
+            "board": None,
+        }
+        data.update(overrides)
+        return data
+
+    def completed(self, stdout="", stderr="", returncode=0):
+        return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=stderr)
+
+    def test_disabled_and_depth_errors_do_not_spawn(self):
+        with mock.patch.object(kimi_worker.subprocess, "run") as run:
+            for recruit in (None, {}, self.recruit(enabled=False)):
+                result = kimi_worker.call_tool(self.repo, "recruit_scout", {"task": "разведка"}, False, recruit=recruit)
+                self.assertIn("выключен", result)
+            deep = kimi_worker.call_tool(
+                self.repo, "recruit_scout", {"task": "разведка"}, False, recruit=self.recruit(depth=1)
+            )
+            self.assertIn("лимит глубины рекрутинга", deep)
+            run.assert_not_called()
+        self.assertFalse((self.base / "slots").exists())
+
+    def test_successful_child_process_argv_env_parser_and_output(self):
+        board = self.base / "board"
+        board.mkdir()
+        slots = self.base / "slots"
+        recruit = self.recruit(slots_dir=slots, max_recruits=3, board=board)
+        task = "найди интерфейс экспорта отчёта"
+        focus = ["src/export.py", "docs/api.md"]
+        outputs = [
+            self.completed(stdout="нашёл: export() -> str", stderr=""),
+            self.completed(stdout="частично", stderr="ошибка сборки " + "x" * 2000, returncode=1),
+            self.completed(stdout="утечка " + self.KEY + " конец", stderr=""),
+        ]
+        before_depth = os.environ.get("BRIGADIER_RECRUIT_DEPTH")
+        with (
+            mock.patch.dict(os.environ, {"BRIGADIER_RECRUIT_DEPTH": "", "BRIGADIER_WORKER": ""}),
+            mock.patch.object(kimi_worker.subprocess, "run", side_effect=outputs) as run,
+        ):
+            first = kimi_worker.call_tool(
+                self.repo, "recruit_scout", {"task": task, "focus_paths": focus}, False, recruit=recruit
+            )
+            self.assertIn("нашёл: export() -> str", first)
+            self.assertEqual(run.call_count, 1)
+            cmd = run.call_args.args[0]
+            kwargs = run.call_args.kwargs
+            env = kwargs["env"]
+            # Дочерний процесс: read-режим, без --task-id, с доской и уникальным agent-id ребёнка
+            self.assertEqual(cmd[0], sys.executable)
+            self.assertEqual(cmd[1], str(MODULE_PATH.resolve()))
+            self.assertEqual(cmd[2], "run")
+            self.assertEqual(cmd[cmd.index("--mode") + 1], "read")
+            self.assertEqual(cmd[cmd.index("--model") + 1], recruit["model"])
+            self.assertEqual(cmd[cmd.index("--effort") + 1], "high")
+            self.assertEqual(cmd[cmd.index("--dir") + 1], str(self.repo.resolve()))
+            brief_path = slots / "slot-1" / "brief.md"
+            self.assertEqual(cmd[cmd.index("--brief") + 1], str(brief_path))
+            self.assertNotIn("--task-id", cmd)
+            self.assertEqual(cmd[cmd.index("--board") + 1], str(board))
+            child_id = cmd[cmd.index("--agent-id") + 1]
+            self.assertTrue(kimi_worker.valid_agent_id(child_id))
+            self.assertRegex(child_id, r"^[A-Za-z0-9_-]{1,40}$")
+            self.assertNotIn("__", child_id)
+            self.assertNotEqual(child_id, recruit["agent_id"])
+            # Ключ только в env дочернего процесса, не в argv
+            self.assertEqual(env["BRIGADIER_RECRUIT_DEPTH"], "1")
+            self.assertEqual(env["BRIGADIER_WORKER"], "1")
+            self.assertEqual(env["BRIGADIER_WORKER_DEEPSEEK_KEY"], self.KEY)
+            self.assertIsNot(env, os.environ)
+            self.assertNotEqual(os.environ.get("BRIGADIER_WORKER_DEEPSEEK_KEY"), self.KEY)
+            for part in cmd:
+                self.assertNotIn(self.KEY, str(part))
+            self.assertNotIn(self.KEY, " ".join(cmd))
+            self.assertEqual(kwargs["cwd"], str(self.repo.resolve()))
+            self.assertEqual(kwargs["timeout"], kimi_worker.RECRUIT_TIMEOUT_SEC)
+            self.assertTrue(kwargs["capture_output"])
+            self.assertTrue(kwargs["text"])
+            # Полученный argv проходит настоящий парсер скрипта без SystemExit
+            parsed = kimi_worker.build_parser().parse_args(cmd[2:])
+            self.assertEqual(parsed.command, "run")
+            self.assertEqual(parsed.mode, "read")
+            self.assertEqual(parsed.model, recruit["model"])
+            self.assertEqual(parsed.effort, "high")
+            self.assertEqual(parsed.brief, str(brief_path))
+            self.assertEqual(parsed.dir, str(self.repo.resolve()))
+            self.assertEqual(parsed.board, str(board))
+            self.assertEqual(parsed.agent_id, child_id)
+            # Бриф на русском: read-only, задача, пути, доска; ключа в брифе нет
+            brief_text = brief_path.read_text(encoding="utf-8")
+            self.assertIn(task, brief_text)
+            self.assertIn(focus[0], brief_text)
+            self.assertIn(focus[1], brief_text)
+            self.assertIn("read", brief_text)
+            self.assertIn("board_post", brief_text)
+            self.assertNotIn(self.KEY, brief_text)
+            # Слоты лежат ВНЕ worktree
+            self.assertFalse(kimi_worker.in_tree(self.repo, slots))
+            # Второй вызов: returncode=1 — хвост stderr и код возврата
+            second = kimi_worker.call_tool(
+                self.repo, "recruit_scout", {"task": "вторая разведка"}, False, recruit=recruit
+            )
+            self.assertIn("частично", second)
+            self.assertIn("stderr (хвост):", second)
+            self.assertIn("код возврата: 1", second)
+            self.assertIn("x" * 100, second)
+            # Третий вызов: ключ в stdout ребёнка заменён на ***
+            third = kimi_worker.call_tool(
+                self.repo, "recruit_scout", {"task": "третья разведка"}, False, recruit=recruit
+            )
+            self.assertIn("утечка *** конец", third)
+            self.assertNotIn(self.KEY, third)
+            self.assertEqual(os.environ.get("BRIGADIER_RECRUIT_DEPTH"), "")
+        self.assertEqual(os.environ.get("BRIGADIER_RECRUIT_DEPTH"), before_depth)
+
+    def test_atomic_slots_limit_and_disk_persistence(self):
+        slots = self.base / "slots"
+        recruit = self.recruit(slots_dir=slots, max_recruits=2)
+        with mock.patch.object(
+            kimi_worker.subprocess, "run", return_value=self.completed(stdout="ок")
+        ) as run:
+            first = kimi_worker.call_tool(self.repo, "recruit_scout", {"task": "раз"}, False, recruit=recruit)
+            second = kimi_worker.call_tool(self.repo, "recruit_scout", {"task": "два"}, False, recruit=recruit)
+            self.assertIn("ок", first)
+            self.assertIn("ок", second)
+            self.assertEqual(run.call_count, 2)
+            self.assertTrue((slots / "slot-1").is_dir())
+            self.assertTrue((slots / "slot-2").is_dir())
+            self.assertFalse(kimi_worker.in_tree(self.repo, slots))
+            self.assertFalse((self.repo / "recruit-slots").exists())
+            third = kimi_worker.call_tool(self.repo, "recruit_scout", {"task": "три"}, False, recruit=recruit)
+            self.assertIn("лимит помощников исчерпан", third)
+            self.assertIn("максимум 2", third)
+            self.assertEqual(run.call_count, 2)
+            # Повторный запуск с теми же slots_dir видит занятые слоты на диске
+            restarted = self.recruit(slots_dir=slots, max_recruits=2, agent_id="beta")
+            fourth = kimi_worker.call_tool(
+                self.repo, "recruit_scout", {"task": "четыре"}, False, recruit=restarted
+            )
+            self.assertIn("лимит помощников исчерпан", fourth)
+            self.assertEqual(run.call_count, 2)
+
+    def test_timeout_returns_error_string_and_keeps_running(self):
+        slots = self.base / "slots"
+        recruit = self.recruit(slots_dir=slots)
+        expired = subprocess.TimeoutExpired(
+            ["python"], 900, output="частичный вывод".encode("utf-8"), stderr="хвост ошибки"
+        )
+        with mock.patch.object(kimi_worker.subprocess, "run", side_effect=expired):
+            result = kimi_worker.call_tool(self.repo, "recruit_scout", {"task": "разведка"}, False, recruit=recruit)
+        self.assertIsInstance(result, str)
+        self.assertIn("ошибка инструмента", result)
+        self.assertIn("таймаут", result)
+        self.assertIn("900", result)
+        self.assertIn("частичный вывод", result)
+        self.assertIn("хвост ошибки", result)
+        self.assertNotIn(self.KEY, result)
+
+    def test_invalid_arguments_return_error_without_spawning(self):
+        slots = self.base / "slots"
+        recruit = self.recruit(slots_dir=slots)
+        bad_arguments = [
+            {},
+            {"task": ""},
+            {"task": "   "},
+            {"task": 123},
+            {"task": "x" * 8001},
+            {"task": "ок", "focus_paths": "src/a.py"},
+            {"task": "ок", "focus_paths": [1, 2]},
+            {"task": "ок", "focus_paths": ["a"] * 21},
+            {"task": "ок", "focus_paths": ["x" * 301]},
+        ]
+        with mock.patch.object(kimi_worker.subprocess, "run") as run:
+            for index, arguments in enumerate(bad_arguments):
+                with self.subTest(index=index):
+                    result = kimi_worker.call_tool(
+                        self.repo, "recruit_scout", arguments, False, recruit=recruit
+                    )
+                    self.assertIsInstance(result, str)
+                    self.assertIn("ошибка инструмента", result)
+            run.assert_not_called()
+        self.assertFalse(slots.exists())
+
+    def test_help_in_real_child_process_lists_recruit_flags(self):
+        result = subprocess.run(
+            [sys.executable, str(MODULE_PATH), "help"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--allow-recruit", result.stdout)
+        self.assertIn("--max-recruits", result.stdout)
+
+    def test_allow_recruit_with_write_mode_fails_before_request_and_branch(self):
+        with self.assertRaises(ValueError) as caught:
+            self.invoke(["--mode", "write", "--dir", str(self.repo), "--allow-recruit"], [])
+        self.assertIn("read", str(caught.exception))
+        self.request_mock.assert_not_called()
+        self.assertEqual(self.git("branch", "--list", "brigadier/*").strip(), "")
+        self.assertFalse(self.worktrees.exists())
+
+    def test_allow_recruit_with_existing_depth_fails_before_http(self):
+        with self.assertRaises(ValueError) as caught:
+            self.invoke(
+                ["--mode", "read", "--dir", str(self.repo), "--allow-recruit"],
+                [],
+                extra_env={"BRIGADIER_RECRUIT_DEPTH": "1"},
+            )
+        self.assertIn("помощники не могут нанимать помощников", str(caught.exception))
+        self.request_mock.assert_not_called()
+
+    def test_max_recruits_out_of_range_fails_before_http(self):
+        for value in ("0", "4"):
+            for extra in ([], ["--allow-recruit"]):
+                with self.subTest(value=value, allow=bool(extra)):
+                    with self.assertRaises(ValueError) as caught:
+                        self.invoke(
+                            ["--mode", "read", "--dir", str(self.repo), *extra, "--max-recruits", value],
+                            [],
+                        )
+                    self.assertIn("max-recruits", str(caught.exception))
+                    self.request_mock.assert_not_called()
+
+    def test_full_run_reports_recruits_used_in_stdout_and_log(self):
+        responses = [
+            tool_turn(("recruit_scout", {"task": "найди экспорт", "focus_paths": ["a.txt"]})),
+            text_turn("готово"),
+        ]
+        completed = self.completed(stdout="разведка: нашёл", stderr="")
+        with mock.patch.object(kimi_worker.subprocess, "run", return_value=completed) as run:
+            out, _err = self.invoke(
+                [
+                    "--mode", "read", "--dir", str(self.repo), "--task-id", "t1",
+                    "--state-dir", str(self.state), "--allow-recruit",
+                ],
+                responses,
+            )
+        self.assertEqual(self.request_mock.call_count, 2)
+        self.assertEqual(run.call_count, 1)
+        self.assertIn("рекруты: использовано 1 из 2", out)
+        self.assertIn("готово", out)
+        lines = (self.base / "runs.jsonl").read_text(encoding="utf-8").splitlines()
+        log = [json.loads(line) for line in lines]
+        self.assertEqual(len(log), 1)
+        self.assertEqual(log[0]["recruitsUsed"], 1)
+        self.assertEqual(log[0]["taskId"], "t1")
+        self.assertIs(log[0]["resumed"], False)
+        brief_path = self.state / "tasks" / "t1" / "recruit-slots" / "slot-1" / "brief.md"
+        self.assertTrue(brief_path.is_file())
+
+    def test_timeout_inside_run_does_not_break_the_loop(self):
+        responses = [
+            tool_turn(("recruit_scout", {"task": "разведка"})),
+            text_turn("готово после таймаута"),
+        ]
+        expired = subprocess.TimeoutExpired(["python"], 900)
+        with mock.patch.object(kimi_worker.subprocess, "run", side_effect=expired):
+            out, _err = self.invoke(
+                [
+                    "--mode", "read", "--dir", str(self.repo), "--state-dir", str(self.state),
+                    "--allow-recruit",
+                ],
+                responses,
+            )
+        self.assertEqual(self.request_mock.call_count, 2)
+        self.assertIn("готово после таймаута", out)
+        self.assertIn("рекруты: использовано 1 из 2", out)
+
+    def test_system_prompt_allows_recruit_scout_with_allow_recruit(self):
+        # С рекрутингом запрет делегирования снят: и на первом запуске, и на --resume (messages[0] перезаписывается)
+        base_argv = [
+            "--mode", "read", "--dir", str(self.repo), "--state-dir", str(self.state),
+            "--task-id", "t1", "--allow-recruit",
+        ]
+        for extra in ([], ["--resume"]):
+            with self.subTest(resume=bool(extra)):
+                self.invoke(base_argv + extra, [text_turn("готово")])
+                messages = self.request_mock.call_args.args[2]
+                self.assertEqual(messages[0]["role"], "system")
+                content = messages[0]["content"]
+                self.assertNotIn("никому не делегируй", content)
+                self.assertIn("recruit_scout", content)
+
+    def test_system_prompt_unchanged_without_allow_recruit(self):
+        # Без --allow-recruit и без доски messages[0] побайтово равен SYSTEM
+        self.invoke(
+            ["--mode", "read", "--dir", str(self.repo), "--state-dir", str(self.state)],
+            [text_turn("готово")],
+        )
+        messages = self.request_mock.call_args.args[2]
+        self.assertEqual(messages[0]["content"], kimi_worker.SYSTEM)
 
 
 if __name__ == "__main__":

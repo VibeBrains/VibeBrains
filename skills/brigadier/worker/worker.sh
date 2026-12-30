@@ -8,7 +8,8 @@
 #   worker.sh import-key <провайдер> [--from-file <путь> | --from-legacy] — перенести готовый ключ из файла, окружения или прежней записи
 #   worker.sh check [провайдер] — проверить, что ключ на месте и API отвечает
 #   worker.sh watch [путь к журналу хода] — печатать ход исполнителя вживую
-#   worker.sh run --provider <имя> --tier cheap|strong --effort <уровень> --mode read|write --dir <путь> --brief <файл или -> [--base <ref>] [--budget <usd>] [--bash-allow "<шаблон>"]… [--allow-main-tree] [--owner-approved] — запустить исполнителя на брифе
+#   worker.sh run --provider <имя> --tier cheap|strong --effort <уровень> --mode read|write --dir <путь> --brief <файл или -> [--base <ref>] [--budget <usd>] [--bash-allow "<шаблон>"]… [--allow-main-tree] [--owner-approved] [--task-id <id>] [--state-dir <dir>] [--agent-id <slug>] [--board <dir>] [--resume] [--allow-recruit] [--max-recruits <N>] — запустить исполнителя на брифе
+#   worker.sh scout --dir <репозиторий> --task "<задание>" [--focus "<пути>"] [--effort low|high] — read-only помощник-разведчик для родительского run --allow-recruit
 #   worker.sh gates --dir <worktree> [--target-dir <путь>] -- <команда гейтов…> — прогнать гейты и записать отпечаток дерева
 #   worker.sh merge --dir <основное дерево> --branch <ветка> — влить ветку, только если отпечаток совпал
 #
@@ -16,6 +17,12 @@
 # strong — только с --owner-approved: без него скрипт отказывает до любого запуска
 # write в основном дереве git: скрипт сам создаёт worktree и ветку brigadier/<время> от --base (по умолчанию HEAD)
 # --target-dir у run и gates сильнее общего кэша Cargo; выключатель кэша — BRIGADIER_WORKER_CARGO_TARGET=off
+# --task-id: сессия claude и доска задачи сохраняются в <state-dir>/tasks/<id>/meta.json; --resume продолжает ту же сессию в сохранённом каталоге без нового worktree
+# --state-dir: корень состояния (умолчание BRIGADIER_WORKER_STATE или ~/.cache/brigadier-worker/state), всегда вне рабочего дерева
+# --board: каталог общей доски (умолчание <каталог задачи>/board), не может лежать внутри рабочего каталога; --agent-id: имя исполнителя на доске (умолчание штамп запуска)
+# --allow-recruit: ограниченный саморекрутинг read-only помощников через подкоманду scout (Bash) только в --mode read; --max-recruits <N>: лимит помощников от 1 до 3 (умолчание 2)
+# scout: вызывается моделью-исполнителем через Bash внутри run --allow-recruit; лимит — атомарные слоты, глубина — не больше одного уровня
+# Глубина рекрутинга — переменная BRIGADIER_RECRUIT_DEPTH: при --allow-recruit она должна быть пустой или "0", иначе отказ до запуска
 #
 # Ключ в аргументы командной строки не попадает никогда: ни в свои, ни в чужие процессы
 
@@ -91,6 +98,97 @@ RECEIPT_CWD=""
 
 canonical_dir() {
   (cd "${1:-.}" 2>/dev/null && pwd -P) || pwd -P
+}
+
+# Годность идентификатора задачи: латиница, цифры, точка, дефис, подчёркивание; без «..»
+valid_task_id() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || return 1
+  case "$1" in *..*) return 1 ;; esac
+  return 0
+}
+
+# Годность имени исполнителя на доске: латиница, цифры, дефис, подчёркивание; без разделителя «__»
+valid_agent_id() {
+  [[ "$1" =~ ^[A-Za-z0-9_-]{1,40}$ ]] || return 1
+  case "$1" in *__*) return 1 ;; esac
+  return 0
+}
+
+# Канонический путь даже для ещё не созданного каталога: realpath раскрывает существующую часть и ссылки
+path_real() {
+  python3 -I -c 'import os, sys; sys.stdout.write(os.path.realpath(os.path.expanduser(sys.argv[1])))' "$1"
+}
+
+# Путь доски совпадает с рабочим корнем или лежит внутри него
+board_within() {
+  local b root
+  b="$(path_real "$1")"
+  root="$(path_real "$2")"
+  [ -n "$b" ] && [ -n "$root" ] || return 1
+  [ "$b" = "$root" ] && return 0
+  case "$b/" in
+    "${root%/}"/*) return 0 ;;
+  esac
+  return 1
+}
+
+# Поле из meta.json сессии; пусто, если файла нет или поле не задано
+meta_get() {
+  python3 -I -c '
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except (OSError, ValueError):
+    sys.exit(0)
+value = data.get(sys.argv[2]) if isinstance(data, dict) else None
+if isinstance(value, str):
+    sys.stdout.write(value)
+elif value is not None:
+    sys.stdout.write(str(value))
+' "$1" "$2"
+}
+
+# Годность meta.json для Wake: есть session_id и существующий workdir
+meta_valid() {
+  python3 -I -c '
+import json, os, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except (OSError, ValueError):
+    sys.exit(1)
+if not isinstance(data, dict):
+    sys.exit(1)
+sid = data.get("session_id")
+workdir = data.get("workdir")
+if not isinstance(sid, str) or not sid.strip():
+    sys.exit(1)
+if not isinstance(workdir, str) or not os.path.isdir(workdir):
+    sys.exit(1)
+sys.exit(0)
+' "$1"
+}
+
+# Запись meta.json задачи атомарно и только владельцу: session_id, workdir, branch, base_ref, board, agent_id
+meta_write() {
+  python3 -I -c '
+import json, os, sys
+path = sys.argv[1]
+data = {
+    "session_id": sys.argv[2],
+    "workdir": sys.argv[3],
+    "branch": sys.argv[4],
+    "base_ref": sys.argv[5],
+    "board": sys.argv[6],
+    "agent_id": sys.argv[7],
+}
+os.makedirs(os.path.dirname(path), exist_ok=True)
+tmp = path + ".tmp"
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    json.dump(data, f, ensure_ascii=False, indent=2)
+os.chmod(tmp, 0o600)
+os.replace(tmp, path)
+' "$1" "$2" "$3" "$4" "$5" "$6" "$7"
 }
 
 # --- Общий кэш сборки Cargo ---
@@ -1140,7 +1238,8 @@ try:
                         journal("%s · %s" % (time.strftime("%H:%M:%S"), line))
                 elif c.get("type") == "tool_use":
                     out_chars += len(json.dumps(c.get("input"), ensure_ascii=False))
-                    if c.get("name") in ("Edit", "Write", "MultiEdit"):
+                    tname = c.get("name")
+                    if tname in ("Edit", "Write", "MultiEdit"):
                         wrote = True
                     # Аргумент — первое из знакомых полей; тела файлов и вывод инструментов сюда не попадают
                     arg = ""
@@ -1236,12 +1335,15 @@ save({
 
 # Отчёт запуска и одна строка журнала; текста брифа в журнале нет
 # Общая для обычного итога и для снятого сигналом запуска: снятие передаёт force_verdict, чтобы итог и partial не зависели от того, успел ли поток дойти до result
-# Аргументы: итог, stderr, журнал, провайдер, ступень, уровень, режим, каталог, модель, код claude, начало, потолок, заметка о потолке, порог чтения по кругу, флаг владельца, verdict снятия, журнал хода
+# Аргументы: итог, stderr, журнал, провайдер, ступень, уровень, режим, каталог, модель, код claude, начало, потолок, заметка о потолке, порог чтения по кругу, флаг владельца, verdict снятия, журнал хода, лимит рекрутов или "", использовано рекрутов или "", нарушение рекрутинга или "", task-id или "", возобновление 1|0
 emit_report() {
   python3 -I - "$@" <<'PY'
 import json, os, sys, time
 
 out_file, err_file, log_file, provider, tier, effort, mode, workdir, model, rc, started, cap_arg, cap_note, loop_arg, approved_arg, force_verdict, live_file, event_file = sys.argv[1:19]
+recruits_max_arg, recruits_used_arg, recruit_note, task_id_arg, resumed_arg = sys.argv[19:24]
+max_recruits = int(recruits_max_arg) if recruits_max_arg.strip().isdigit() else None
+recruits_used = int(recruits_used_arg) if recruits_used_arg.strip().isdigit() else None
 raw = open(out_file, encoding="utf-8", errors="replace").read().strip() if out_file and os.path.exists(out_file) else ""
 err = open(err_file, encoding="utf-8", errors="replace").read().strip() if err_file and os.path.exists(err_file) else ""
 try:
@@ -1270,6 +1372,8 @@ if force_verdict:
     partial = True
 if not result and verdict == "упёрся в бюджет":
     result = "(обрыв по потолку до первого текстового ответа исполнителя)"
+elif not result and verdict.startswith("нарушение рекрутинга"):
+    result = "(обрыв: %s)" % verdict
 elif not result and verdict == "нет счёта токенов":
     result = "(обрыв: в потоке не было счёта токенов, провайдер мог списать деньги)"
 elif not result and verdict == "снят":
@@ -1290,6 +1394,15 @@ line = {
     "seconds": elapsed, "verdict": verdict, "partial": partial, "readLoop": read_loop,
     "ownerApproved": owner_approved,
 }
+if task_id_arg:
+    line["taskId"] = task_id_arg
+    line["resumed"] = resumed_arg == "1"
+if recruits_used is not None:
+    line["recruitsUsed"] = recruits_used
+# Связь расходов помощника с родительским запуском: только если переменная задана и непуста
+parent_run_id = os.environ.get("BRIGADIER_PARENT_RUN_ID", "")
+if parent_run_id:
+    line["parentRunId"] = parent_run_id
 try:
     os.makedirs(os.path.dirname(log_file), exist_ok=True)
     with open(log_file, "a", encoding="utf-8") as f:
@@ -1390,6 +1503,8 @@ PY
 cmd_run() {
   local provider="" tier="" effort="" mode="" dir="" budget="" brief="" base_ref="" target_dir=""
   local allow_main=0 owner_approved=0
+  local task_id="" state_dir="" agent_id_arg="" board_arg="" resume=0
+  local allow_recruit=0 max_recruits=""
   local -a bash_allow=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1403,11 +1518,36 @@ cmd_run() {
       --brief) brief="${2:-}"; shift 2 ;;
       --target-dir) target_dir="${2:-}"; [ -n "$target_dir" ] || die "--target-dir: нужен путь"; shift 2 ;;
       --bash-allow) bash_allow+=("Bash(${2:-})"); shift 2 ;;
+      --task-id) task_id="${2:-}"; [ -n "$task_id" ] || die "--task-id: нужен идентификатор"; shift 2 ;;
+      --state-dir) state_dir="${2:-}"; [ -n "$state_dir" ] || die "--state-dir: нужен путь"; shift 2 ;;
+      --agent-id) agent_id_arg="${2:-}"; [ -n "$agent_id_arg" ] || die "--agent-id: нужен идентификатор"; shift 2 ;;
+      --board) board_arg="${2:-}"; [ -n "$board_arg" ] || die "--board: нужен путь"; shift 2 ;;
+      --resume) resume=1; shift ;;
+      --allow-recruit) allow_recruit=1; shift ;;
+      --max-recruits) max_recruits="${2:-}"; [ -n "$max_recruits" ] || die "--max-recruits: нужно число от 1 до 3"; shift 2 ;;
       --allow-main-tree) allow_main=1; shift ;;
       --owner-approved) owner_approved=1; shift ;;
       *) die "неизвестный аргумент: $1" ;;
     esac
   done
+  # Идентификаторы и Wake проверяются до любого запуска API и создания ветки
+  if [ -n "$task_id" ] && ! valid_task_id "$task_id"; then
+    die "неверный --task-id: латиница, цифры, точка, дефис, подчёркивание, до 64 знаков и без «..»"
+  fi
+  if [ -n "$agent_id_arg" ] && ! valid_agent_id "$agent_id_arg"; then
+    die "неверный --agent-id: латиница, цифры, дефис, подчёркивание, до 40 знаков и без «__»"
+  fi
+  if [ "$resume" -eq 1 ] && [ -z "$task_id" ]; then die "--resume требует --task-id"; fi
+  # Рекрутинг: --max-recruits валидируется всегда, --allow-recruit — только read и только верхний уровень
+  if [ -n "$max_recruits" ]; then
+    [[ "$max_recruits" =~ ^[1-3]$ ]] || die "--max-recruits: целое от 1 до 3 включительно"
+  else
+    max_recruits=2
+  fi
+  if [ "$allow_recruit" -eq 1 ]; then
+    [ "$mode" = "read" ] || die "--allow-recruit разрешён только при --mode read"
+    [ "${BRIGADIER_RECRUIT_DEPTH:-0}" = "0" ] || die "помощники не могут нанимать помощников (BRIGADIER_RECRUIT_DEPTH=${BRIGADIER_RECRUIT_DEPTH})"
+  fi
   # Квитанция попытки run: каталог --dir (или текущий), даже если отказ случится ниже
   receipt_begin run "$(canonical_dir "${dir:-.}")" ""
   # Замок ступени: strong — только с разрешением владельца в чате, и отказ раньше любых проверок и запусков
@@ -1477,6 +1617,39 @@ cmd_run() {
     if [ "$gd" = "$cd_" ]; then make_worktree=1; repo_root="$dir"; fi
   fi
 
+  # --- Wake и общая доска (этап 1 SMAT): состояние строго вне рабочего дерева ---
+  local repo_dir="$dir" state_root="" task_dir="" meta_file="" board_dir=""
+  local session_id="" meta_session="" meta_workdir="" meta_branch="" meta_base=""
+  if [ -n "$task_id" ]; then
+    if [ -n "$state_dir" ]; then
+      state_root="$state_dir"
+    else
+      state_root="${BRIGADIER_WORKER_STATE:-$HOME/.cache/brigadier-worker/state}"
+    fi
+    case "$state_root" in \~/*) state_root="$HOME/${state_root#\~/}" ;; esac
+    task_dir="$state_root/tasks/$task_id"
+    meta_file="$task_dir/meta.json"
+  fi
+  if [ "$resume" -eq 1 ]; then
+    # Возобновление только по существующей валидной сессии: тихого перехода на новую нет
+    [ -f "$meta_file" ] || die "нет сохранённой сессии задачи «${task_id}»: ${meta_file}"
+    meta_valid "$meta_file" || die "meta.json задачи «${task_id}» неполон или повреждён: ${meta_file}"
+    meta_session="$(meta_get "$meta_file" session_id)"
+    meta_workdir="$(meta_get "$meta_file" workdir)"
+    meta_branch="$(meta_get "$meta_file" branch)"
+    meta_base="$(meta_get "$meta_file" base_ref)"
+  fi
+  # Доска: явный --board, при возобновлении сохранённая, при --task-id — каталог задачи
+  local board_want="$board_arg"
+  if [ -z "$board_want" ] && [ "$resume" -eq 1 ]; then board_want="$(meta_get "$meta_file" board)"; fi
+  if [ -z "$board_want" ] && [ -n "$task_id" ]; then board_want="$task_dir/board"; fi
+  if [ -n "$board_want" ]; then
+    board_dir="$(path_real "$board_want")" || die "не раскрыть путь доски ${board_want}"
+    [ -n "$board_dir" ] || die "пустой путь доски"
+    board_within "$board_dir" "$repo_dir" && die "доска не может лежать внутри рабочего каталога: ${board_dir}"
+    mkdir -p "$board_dir" || die "не создать каталог доски ${board_dir}"
+  fi
+
   local key base
   key="$(read_key "$profile")"
   if [ -z "$key" ]; then
@@ -1487,6 +1660,14 @@ cmd_run() {
 
   local allowed denied
   if [ "$mode" = "read" ]; then allowed="$READ_ALLOWED"; denied="$READ_DENIED"; else allowed="$WRITE_ALLOWED"; denied="$WRITE_DENIED"; fi
+  # Свой абсолютный путь: модель зовёт помощника только командой `bash <этот путь> scout …`
+  local recruit_self
+  recruit_self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
+  if [ "$allow_recruit" -eq 1 ]; then
+    # Рекрутинг в read: нативного Agent/Task в --bare нет, помощник вызывается только через Bash —
+    # разрешаем ровно два паттерна scout, Agent/Task остаются в denied
+    allowed="$allowed,Bash(bash ${recruit_self} scout *),Bash(${recruit_self} scout *)"
+  fi
   local extra
   for extra in ${bash_allow[@]+"${bash_allow[@]}"}; do allowed="$allowed,$extra"; done
 
@@ -1498,6 +1679,17 @@ cmd_run() {
   local brief_title
   brief_title="$(brief_title_from_file "$brief_file")"
 
+  # Wake: к брифу дописывается указание о продолжении; первая строка-заголовок не меняется
+  local brief_temp=0
+  if [ "$resume" -eq 1 ]; then
+    local resume_brief
+    resume_brief="$(mktemp)"
+    cat "$brief_file" >"$resume_brief" || die "не прочитать бриф ${brief_file}"
+    printf '\n\nЭто продолжение твоей же сессии (Wake). Бриф ниже — дельта/доработка. Не перечитывай файлы, которые уже есть в твоём контексте, если они не менялись. Доска: %s\n' "${board_dir:-выключена}" >>"$resume_brief"
+    brief_file="$resume_brief"
+    brief_temp=1
+  fi
+
   # Журнал хода: каталог и имя считаются заранее, штамп тот же, что у ветки worktree
   local LIVE_ROOT run_stamp live_file
   LIVE_ROOT="$(live_dir "$profile")"
@@ -1508,8 +1700,38 @@ cmd_run() {
   clean_live_dir "$LIVE_ROOT"
   printf 'ход вживую: %s\n' "$live_file" >&2
 
+  # Слоты помощников: строго вне рабочего дерева, в корне состояния
+  local recruit_slots_dir=""
+  if [ "$allow_recruit" -eq 1 ]; then
+    local state_base="$state_root"
+    if [ -z "$state_base" ]; then
+      state_base="${state_dir:-${BRIGADIER_WORKER_STATE:-$HOME/.cache/brigadier-worker/state}}"
+      case "$state_base" in \~/*) state_base="$HOME/${state_base#\~/}" ;; esac
+    fi
+    if [ -n "$task_id" ]; then
+      recruit_slots_dir="$state_base/tasks/$task_id/recruit-slots"
+    else
+      recruit_slots_dir="$state_base/recruit-runs/$run_stamp/slots"
+    fi
+    board_within "$recruit_slots_dir" "$dir" && die "слоты помощников не могут лежать внутри рабочего каталога: ${recruit_slots_dir}"
+    mkdir -p "$recruit_slots_dir" || die "не создать каталог слотов помощников ${recruit_slots_dir}"
+  fi
+
   local wt_path="" wt_branch="" wt_base=""
-  if [ "$make_worktree" -eq 1 ]; then
+  if [ "$resume" -eq 1 ]; then
+    # Wake: новый worktree не создаётся, работаем в сохранённом каталоге
+    dir="$meta_workdir"
+    if [ "$mode" = "write" ] && [ -n "$meta_branch" ]; then
+      wt_path="$dir"
+      wt_branch="$(git -C "$dir" branch --show-current 2>/dev/null || true)"
+      [ -n "$wt_branch" ] || wt_branch="$meta_branch"
+      wt_base="$meta_base"
+      [ -n "$wt_base" ] || wt_base="HEAD"
+      repo_root="$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+      repo_root="${repo_root:-$dir}"
+      if [ "$(basename "$repo_root")" = ".git" ]; then repo_root="$(dirname "$repo_root")"; fi
+    fi
+  elif [ "$make_worktree" -eq 1 ]; then
     # База worktree: --base, по умолчанию HEAD — основное дерево может стоять на чужой ветке
     [ -n "$base_ref" ] || base_ref="HEAD"
     git -C "$dir" rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null ||
@@ -1521,6 +1743,51 @@ cmd_run() {
     wt_path="$(mktemp -d "$WORKTREES_ROOT/wt.XXXXXX")" || die "не создать каталог worktree"
     git -C "$dir" worktree add -q -b "$wt_branch" "$wt_path" "$base_ref" >&2 || { rmdir "$wt_path" 2>/dev/null; die "git worktree add не удался"; }
     dir="$wt_path"
+  fi
+
+  # Доска не должна оказаться внутри итогового рабочего каталога (worktree в write)
+  if [ -n "$board_dir" ]; then
+    board_within "$board_dir" "$dir" && die "доска не может лежать внутри рабочего каталога: ${board_dir}"
+  fi
+  # Автор на доске: явный --agent-id, иначе сохранённый, иначе штамп запуска
+  local agent_id="$agent_id_arg"
+  if [ -z "$agent_id" ] && [ "$resume" -eq 1 ]; then agent_id="$(meta_get "$meta_file" agent_id)"; fi
+  [ -n "$agent_id" ] || agent_id="$run_stamp"
+  # Блок доски в системном промпте — только при активной доске; allowed/denied не ослабляются
+  # При рекрутинге запрет субагентов из WORKER_PROMPT снимается: помощники разрешены только через scout
+  local worker_prompt="$WORKER_PROMPT"
+  if [ "$allow_recruit" -eq 1 ]; then
+    worker_prompt='Ты внешний исполнитель: делай задачу из брифа сам. Не коммить и не пушь. В конце дай короткий итог: что сделано, что проверено, что не удалось.'
+  fi
+  local board_prompt="$worker_prompt"
+  if [ -n "$board_dir" ]; then
+    board_prompt="$worker_prompt
+
+Общая доска: ${board_dir}
+Ты — исполнитель с agent_id ${agent_id}. Читать и искать по всем заметкам доски можно всем; создавать и править — только файлы со своим префиксом ${agent_id}__.
+Своя заметка: ${board_dir}/${agent_id}__<topic>.md — плоский .md прямо в каталоге доски.
+Короткие записи: контракт интерфейса, факт с путём и строкой (путь:строка), решение. Код — в репозиторий, не на доску."
+  fi
+  # Рекрутинг: помощник вызывается только через Bash-команду scout, лимит закрыт слотами
+  if [ "$allow_recruit" -eq 1 ]; then
+    board_prompt="$board_prompt
+
+Разрешено запускать read-only помощников-разведчиков ТОЛЬКО командой через инструмент Bash:
+  bash ${recruit_self} scout --dir \"${dir}\" --task \"<самодостаточное задание помощнику>\"
+Можно добавить --focus \"<пути через запятую>\" и --effort low|high. Максимум ${max_recruits} помощников за весь запуск: лимит занят слотами, лишний вызов откажет.
+Помощники только читают и ищут, код не меняют. Главный исполнитель оценивает их результат и сам пишет итог."
+  fi
+  # Сессия задачи: meta.json пишется до запуска claude и только владельцу
+  if [ -n "$task_id" ]; then
+    if [ "$resume" -eq 1 ]; then
+      session_id="$meta_session"
+    else
+      session_id="$(python3 -I -c 'import uuid; print(uuid.uuid4())')" || die "не сгенерировать session_id"
+      [ -n "$session_id" ] || die "не сгенерировать session_id"
+      mkdir -p "$task_dir" || die "не создать каталог задачи ${task_dir}"
+      meta_write "$meta_file" "$session_id" "$dir" "$wt_branch" "$wt_base" "$board_dir" "$agent_id" ||
+        die "не записать ${meta_file}"
+    fi
   fi
 
   # Общий кэш сборки Cargo выбирается до старта модели: строка в stderr, путь уходит в окружение исполнителя
@@ -1537,6 +1804,10 @@ cmd_run() {
   BRIGADIER_PHASE=run
 
   local started claude_rc=-1 run_pid="" report_done=0
+  # Рекрутинг: лимит для сторожа run_stream (0 — выключен), поля для отчёта и журнала
+  local recruits_max_arg="" recruits_used_arg="" recruit_note_arg="" resumed_arg="0"
+  if [ "$allow_recruit" -eq 1 ]; then recruits_max_arg="$max_recruits"; fi
+  [ "$resume" -eq 1 ] && resumed_arg="1"
   started="$(date +%s)"
   # Снятие сигналом: сначала запись в журнал, затем гашение потомков
   # Иначе при SIGTERM скрипт умирал молча и запуска в журнале не было вовсе
@@ -1569,7 +1840,8 @@ cmd_run() {
     fi
     if [ -n "$claude_pid" ] && [ "$claude_pid" != "$$" ]; then kill -KILL -"$claude_pid" 2>/dev/null; fi
     emit_report "${out_file:-}" "${err_file:-}" "$log_file" "$provider" "$tier" "$effort" "$mode" "$dir" "$model" \
-      "$claude_rc" "${started:-$(date +%s)}" "${budget:-}" "${cap_note:-}" "$READ_LOOP_INPUT_TOKENS" "$owner_approved" "снят" "${live_file:-}" "${event_file:-}" || true
+      "$claude_rc" "${started:-$(date +%s)}" "${budget:-}" "${cap_note:-}" "$READ_LOOP_INPUT_TOKENS" "$owner_approved" "снят" "${live_file:-}" "${event_file:-}" \
+      "${recruits_max_arg:-}" "${recruits_used_arg:-}" "${recruit_note_arg:-}" "${task_id:-}" "${resumed_arg:-0}" || true
     run_event_outcome "${event_file:-}" "$run_id" "$model" "$effort" || true
     rm -f "${out_file:-}" "${err_file:-}"
     exit "$((128 + sig))"
@@ -1578,6 +1850,20 @@ cmd_run() {
   trap 'on_signal 2' INT
   # Закрытый терминал или снятая фоновая задача шлют HUP: без ловушки обёртка умирала, а claude оставался
   trap 'on_signal 1' HUP
+  # Аргументы claude: без --task-id — как раньше (--no-session-persistence); с задачей — своя сессия или Wake
+  local -a claude_args
+  claude_args=("$CLAUDE_BIN" -p --bare --output-format stream-json --verbose --model "$model" \
+    --permission-mode dontAsk \
+    --allowedTools "$allowed" --disallowedTools "$denied")
+  if [ -n "$board_dir" ]; then claude_args+=(--add-dir "$board_dir"); fi
+  if [ "$resume" -eq 1 ]; then
+    claude_args+=(--resume "$session_id")
+  elif [ -n "$task_id" ]; then
+    claude_args+=(--session-id "$session_id")
+  else
+    claude_args+=(--no-session-persistence)
+  fi
+  claude_args+=(--append-system-prompt "$board_prompt")
   # Модель сейчас стартует: ошибки после этой точки — уже не «до старта модели»
   # Подмена сервера — только внутри этой подоболочки; ключ идёт через окружение, не через аргументы
   (
@@ -1595,6 +1881,15 @@ cmd_run() {
     export CLAUDE_CODE_EFFORT_LEVEL="$effort"
     export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
     export BRIGADIER_WORKER=1
+    # Рекрутинг: модель видит только эти переменные; слоты и глубина проверяются в scout
+    if [ "$allow_recruit" -eq 1 ]; then
+      export BRIGADIER_RECRUIT_ALLOW=1
+      export BRIGADIER_RECRUIT_DEPTH=0
+      export BRIGADIER_RECRUIT_PARENT="$run_stamp"
+      export BRIGADIER_MAX_RECRUITS="$max_recruits"
+      export BRIGADIER_RECRUIT_SLOTS_DIR="$recruit_slots_dir"
+      if [ -n "$board_dir" ]; then export BRIGADIER_BOARD_DIR="$board_dir"; fi
+    fi
     # Pid обёртки для сторожа сироты в python: умерла обёртка — гасится и claude
     export BRIGADIER_OWNER_PID="$$"
     while IFS='=' read -r name value; do
@@ -1603,29 +1898,68 @@ cmd_run() {
     # Общий кэш Cargo сильнее extraEnv: профиль не должен задавать один кэш на все запуски
     if [ -n "$CARGO_CACHE_PATH" ]; then export CARGO_TARGET_DIR="$CARGO_CACHE_PATH"; fi
     run_stream "$out_file" "$brief_file" "$err_file" "$profile" "$model" "$budget" "$CHARS_PER_TOKEN" "$KILL_GRACE_SEC" "$READ_LOOP_INPUT_TOKENS" "$NO_USAGE_SEC" "$live_file" \
-      "$CLAUDE_BIN" -p --bare --no-session-persistence --output-format stream-json --verbose --model "$model" \
-      --permission-mode dontAsk \
-      --allowedTools "$allowed" --disallowedTools "$denied" \
-      --append-system-prompt "$WORKER_PROMPT"
+      ${claude_args[@]+"${claude_args[@]}"}
   ) &
   run_pid=$!
   # Ждём в основном процессе: сигнал прерывает wait и сразу попадает в trap, не дожидаясь конца claude
   wait "$run_pid"
   claude_rc=$?
   run_pid=""
-  if [ "$brief" = "-" ]; then rm -f "$brief_file"; fi
+  if [ "$brief" = "-" ] || [ "$brief_temp" -eq 1 ]; then rm -f "$brief_file"; fi
+
+  # Итог рекрутинга: фактически занятые слоты на диске и сумма расходов помощников по журналу
+  local stats_file="" recruit_cost=""
+  if [ "$allow_recruit" -eq 1 ]; then
+    recruits_used_arg="$(find "$recruit_slots_dir" -mindepth 1 -maxdepth 1 -type d -name 'slot-*' 2>/dev/null | wc -l | tr -d ' ')"
+    [ -n "$recruits_used_arg" ] || recruits_used_arg="0"
+    recruit_cost="$(python3 -I -c '
+import json, sys
+total = 0.0
+known = False
+try:
+    with open(sys.argv[2], encoding="utf-8") as f:
+        for raw in f:
+            try:
+                rec = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(rec, dict) and rec.get("parentRunId") == sys.argv[1]:
+                val = rec.get("costUsd")
+                if isinstance(val, (int, float)):
+                    total += val
+                    known = True
+except OSError:
+    sys.exit(0)
+if known:
+    print("%.4f" % total)
+' "$run_stamp" "$log_file" 2>/dev/null || true)"
+    [ -n "$recruit_cost" ] || recruit_cost="0.0000"
+  fi
 
   # Код 128+ значит, что python убит сигналом: до итога он не дошёл, но запись нужна
   local force=""
   if [ "$claude_rc" -ge 128 ]; then force="снят"; fi
   # Флаг ставится до записи: сигнал после этого не должен добавить вторую строку
   report_done=1
-  emit_report "$out_file" "$err_file" "$log_file" "$provider" "$tier" "$effort" "$mode" "$dir" "$model" "$claude_rc" "$started" "$budget" "$cap_note" "$READ_LOOP_INPUT_TOKENS" "$owner_approved" "$force" "$live_file" "$event_file"
+  emit_report "$out_file" "$err_file" "$log_file" "$provider" "$tier" "$effort" "$mode" "$dir" "$model" "$claude_rc" "$started" "$budget" "$cap_note" "$READ_LOOP_INPUT_TOKENS" "$owner_approved" "$force" "$live_file" "$event_file" \
+    "$recruits_max_arg" "$recruits_used_arg" "$recruit_note_arg" "$task_id" "$resumed_arg"
   local rc=$?
   run_event_outcome "$event_file" "$run_id" "$model" "$effort"
   trap - TERM INT HUP
   rm -f "$out_file" "$err_file"
   if [ -n "$wt_path" ]; then finish_worktree "$wt_path" "$wt_branch" "$wt_base" "$brief_title" "$repo_root"; fi
+  # Итог Wake и доски: строки после отчёта, парсеры worktree/ветка/дифф не затронуты
+  if [ -n "$task_id" ]; then
+    local session_kind="новая"
+    [ "$resume" -eq 1 ] && session_kind="возобновлена"
+    echo "task-id: ${task_id}"
+    echo "session: ${session_id} (${session_kind})"
+    if [ -n "$board_dir" ]; then echo "board: ${board_dir}"; fi
+  fi
+  if [ "$allow_recruit" -eq 1 ]; then
+    echo "рекруты: использовано ${recruits_used_arg} из ${max_recruits}"
+    printf 'расход рекрутов: $%s\n' "${recruit_cost:-0.0000}"
+  fi
   return $rc
 }
 
@@ -1735,6 +2069,109 @@ cmd_merge() {
   git -C "$dir" merge --ff-only "refs/heads/$branch"
 }
 
+# Помощник-разведчик: вызывается моделью-исполнителем через Bash внутри run --allow-recruit
+# Жёсткие правила: только при активном родительском рекрутинге, глубина 0, атомарный слот, read-режим ребёнка
+cmd_scout() {
+  local dir="" task="" focus="" effort="" max_recruits="" slots_dir="" parent="" depth=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dir) dir="${2:-}"; shift 2 ;;
+      --task) task="${2:-}"; shift 2 ;;
+      --focus) focus="${2:-}"; shift 2 ;;
+      --effort) effort="${2:-}"; shift 2 ;;
+      -h|--help)
+        printf 'использование: worker.sh scout --dir <репозиторий> --task "<задание>" [--focus "<пути>"] [--effort low|high]\n'
+        printf 'вызывается только из run --mode read --allow-recruit; лимит помощников — по слотам родителя\n'
+        exit 0
+        ;;
+      *) die "scout: неизвестный аргумент: $1" ;;
+    esac
+  done
+  # Рекрутинг включён только в родительском запуске: все переменные обязательны, обходов нет
+  parent="${BRIGADIER_RECRUIT_PARENT:-}"
+  slots_dir="${BRIGADIER_RECRUIT_SLOTS_DIR:-}"
+  max_recruits="${BRIGADIER_MAX_RECRUITS:-}"
+  depth="${BRIGADIER_RECRUIT_DEPTH:-0}"
+  if [ "${BRIGADIER_RECRUIT_ALLOW:-}" != "1" ] || [ -z "$parent" ] || [ -z "$slots_dir" ] ||
+    ! [[ "$max_recruits" =~ ^[1-3]$ ]] || [ -z "$depth" ] || [ "$depth" != "0" ]; then
+    die "scout: рекрутинг не включён или превышена глубина (нужен run --mode read --allow-recruit и BRIGADIER_RECRUIT_DEPTH=0)"
+  fi
+  need_python
+  [ -n "$dir" ] || die "scout: нужен --dir <репозиторий>"
+  [ -d "$dir" ] || die "scout: нет каталога $dir"
+  git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "scout: $dir не git-репозиторий"
+  dir="$(cd "$dir" && pwd -P)"
+  [ -n "$task" ] || die "scout: --task не должен быть пустым"
+  local task_len
+  task_len="$(python3 -I -c 'import sys; print(len(sys.argv[1]))' "$task")" || die "scout: не посчитать длину --task"
+  [ "$task_len" -le 8000 ] || die "scout: --task длиннее 8000 символов (${task_len})"
+  [ -n "$effort" ] || effort="low"
+  local profile efforts
+  profile="$(find_profile deepseek)" || die "scout: нет профиля провайдера deepseek"
+  efforts="$(prof_get "$profile" efforts)" || die "scout: в профиле deepseek нет списка efforts"
+  case ",$efforts," in *",$effort,"*) ;; *) die "scout: уровень «${effort}» не из списка провайдера deepseek: $efforts" ;; esac
+  mkdir -p "$slots_dir" || die "scout: не создать каталог слотов ${slots_dir}"
+  # Атомарное занятие слота: mkdir падает, если каталог уже есть; слот занимается один раз на процесс
+  local slot_dir="" slot_num="" i=1
+  while [ "$i" -le "$max_recruits" ]; do
+    if mkdir "$slots_dir/slot-$i" 2>/dev/null; then
+      slot_dir="$slots_dir/slot-$i"; slot_num="$i"; break
+    elif [ ! -d "$slots_dir/slot-$i" ]; then
+      die "scout: слот помощника не занят: ${slots_dir}/slot-${i}"
+    fi
+    i=$((i + 1))
+  done
+  [ -n "$slot_dir" ] || die "scout: лимит помощников исчерпан (максимум ${max_recruits})"
+  local brief="${slot_dir}/brief.md"
+  # Бриф пишет сам скрипт, только владельцу; секретов внутри нет
+  (
+    umask 077
+    cat >"$brief" <<EOF
+Ты — read-only помощник-разведчик основного исполнителя.
+Код не меняй, не коммить и не пушь: у тебя режим read, запись запрещена.
+Не нанимай помощников сам (технически закрыто глубиной окружения).
+Не читай секреты, .env, .git, .license и ключи.
+
+Задача:
+${task}
+
+Пути для разведки:
+${focus:-не заданы — выбери сам по задаче}
+
+Верни компактный результат со ссылками путь:строка; полную полезную сводку верни текстом в ответе.
+EOF
+  ) || die "scout: не записать бриф помощника ${brief}"
+  chmod 0600 "$brief" 2>/dev/null || true
+  local worker_self out_file err_file rc=0
+  worker_self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
+  out_file="$(mktemp)"; err_file="$(mktemp)"
+  # Глубина 1 и связь расходов — только в env ребёнка; ключ не передаётся в argv и не печатается,
+  # дочерний run берёт его штатно из окружения/связки ключей
+  (
+    export BRIGADIER_RECRUIT_DEPTH=1
+    export BRIGADIER_PARENT_RUN_ID="$parent"
+    exec bash "$worker_self" run --provider deepseek --tier cheap --effort "$effort" --mode read \
+      --dir "$dir" --brief "$brief" >"$out_file" 2>"$err_file"
+  ) || rc=$?
+  if [ -s "$err_file" ] && [ "$rc" -ne 0 ]; then tail -n 20 "$err_file" >&2; fi
+  # Ответ ребёнка — в stdout модели, хвост до 30000 символов
+  python3 -I -c '
+import sys
+data = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+limit = 30000
+if len(data) > limit:
+    data = "...(начало вывода опущено, показан хвост)...\n" + data[-limit:]
+sys.stdout.write(data)
+if data and not data.endswith("\n"):
+    sys.stdout.write("\n")
+' "$out_file"
+  local cost_text
+  cost_text="$(grep '^стоимость: ' "$out_file" 2>/dev/null | tail -n 1 | sed 's/^стоимость: //; s/;.*//')"
+  printf 'расход помощника: %s\n' "${cost_text:-неизвестен}"
+  rm -f "$out_file" "$err_file"
+  return "$rc"
+}
+
 main() {
   [ $# -ge 1 ] || { show_help; exit 1; }
   local sub="$1"
@@ -1746,6 +2183,7 @@ main() {
     check) cmd_check "$@" ;;
     watch) cmd_watch "$@" ;;
     run) cmd_run "$@" ;;
+    scout) cmd_scout "$@" ;;
     gates) cmd_gates "$@" ;;
     merge) cmd_merge "$@" ;;
     *) echo "worker.sh: неизвестная команда «${sub}» — справка: worker.sh help" >&2; exit 1 ;;
